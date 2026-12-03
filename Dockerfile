@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-alpine AS build
+# Runs on the builder's own architecture: the production dependencies are plain JavaScript (no
+# native modules; sharp is a development dependency and is pruned), so the same node_modules and
+# dist serve amd64 and arm64 and the arm64 build doesn't run the TypeScript build under emulation
+# (SCRUM-109).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
