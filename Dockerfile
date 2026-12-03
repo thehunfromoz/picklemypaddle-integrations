@@ -24,7 +24,10 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 # the baseline x86-64 CPU, so they run on home-server's older processor, where sharp's prebuilt
 # binaries (which need x86-64-v2) crashed the service on 26 Oct 2026. sharp is a development
 # dependency only and is never in this image.
-RUN apk add --no-cache vips-tools
+# Take every Alpine security fix published since node:22-alpine was built (Trivy fails the image on
+# each HIGH finding, e.g. busybox and OpenSSL on 3 Dec 2026, fixed in Alpine but not yet in the
+# base). Alpine builds for the baseline CPU of each architecture, so this is safe on home-server too.
+RUN apk upgrade --no-cache && apk add --no-cache vips-tools
 ENV IMAGE_ENGINE=vips
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
