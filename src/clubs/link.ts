@@ -48,7 +48,16 @@ export async function sendClubLink(db: Db, clubId: string, opts: { replace: bool
     const { rows } = await q.query<{ status: string }>('SELECT status FROM clubs WHERE id = $1::uuid FOR UPDATE', [clubId]);
     if (!rows[0]) throw new ClubError('no_club', 'No such club.');
     if (rows[0].status !== 'active') throw new ClubError('club_inactive', 'Only an Active club has a club link.');
-    if (opts.replace) await q.query('UPDATE club_link_tokens SET revoked_at = $2 WHERE club_id = $1::uuid AND revoked_at IS NULL', [clubId, opts.now]);
+    if (opts.replace) {
+      await q.query('UPDATE club_link_tokens SET revoked_at = $2 WHERE club_id = $1::uuid AND revoked_at IS NULL', [clubId, opts.now]);
+      // Link emails not yet gone (queued, retrying, failed, or being sent) are called off: they could
+      // otherwise bring a working link to an address the Replace was meant to rule out.
+      await q.query(
+        `UPDATE outbox SET state = 'suppressed', last_error = 'replaced', done_at = $2, updated_at = $2
+          WHERE club_id = $1::uuid AND template = 'club_link' AND state IN ('pending', 'sending', 'failed')`,
+        [clubId, opts.now],
+      );
+    }
     const recipients = await enqueueClubLinkEmails(q, clubId, opts.now, opts.replace ? 'replaced' : 'sent');
     if (recipients === 0) throw new ClubError('no_contact', 'The club has no email address to send the link to.');
     await logLinkEvent(q, clubId, opts.replace ? 'replaced' : 'sent', opts.now);
@@ -72,6 +81,17 @@ export async function requestClubLink(db: Db, email: string, now: Date): Promise
     });
   }
   return { clubs: rows.length };
+}
+
+const inFlight = new Set<Promise<unknown>>();
+/** "Email me my club link" runs after the answer has gone; this keeps hold of it (tests wait for it). */
+export function trackClubLinkRequest(p: Promise<unknown>): void {
+  inFlight.add(p);
+  void p.finally(() => inFlight.delete(p));
+}
+/** Waits for every "Email me my club link" still being worked on. */
+export async function clubLinkRequestsSettled(): Promise<void> {
+  while (inFlight.size) await Promise.allSettled([...inFlight]);
 }
 
 /** The club a link token belongs to, if the token is live (whatever the club's status). */

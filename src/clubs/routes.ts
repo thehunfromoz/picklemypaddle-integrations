@@ -25,7 +25,7 @@ import { invoiceBalance, invoiceForToken, paymentsOfInvoice, startClubPayment, M
 import { checkFormToken, checkLimit, clientIp, hashKey, issueFormToken, recordEvent, type AbuseKeys, type Limit, type TrustedProxies } from '../orders/abuse.js';
 import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
-import { clubPageForToken, requestClubLink } from './link.js';
+import { clubPageForToken, requestClubLink, trackClubLinkRequest } from './link.js';
 import { log, logError } from '../log.js';
 
 export interface ClubRouteDeps {
@@ -140,12 +140,12 @@ export function clubRoutes(deps: ClubRouteDeps) {
     }
     await recordEvent(deps.db, linkIp.bucket, ipKey, at);
     await recordEvent(deps.db, linkEmail.bucket, emailKey, at);
-    try {
-      const outcome = await requestClubLink(deps.db, email, at);
-      log('club_link_requested', { clubs: outcome.clubs });
-    } catch (err) {
-      logError('club_link_request_failed', err);
-    }
+    // Answered before the lookup, so a club's address and anyone else's take the same time.
+    trackClubLinkRequest(
+      requestClubLink(deps.db, email, at)
+        .then((outcome) => log('club_link_requested', { clubs: outcome.clubs }))
+        .catch((err) => logError('club_link_request_failed', err)),
+    );
     return c.json({ message: 'If that address belongs to one of our clubs, we’ve emailed the club’s link to its contacts.' }, 202);
   });
 

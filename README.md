@@ -596,14 +596,17 @@ members' details, so only the club's name and billing details are held here.
   before return", Pay by card). Never members' data, contact details, notes or another club's batches.
 - The token is 256-bit and only its hash is kept (`club_link_tokens`). A hash can't be sent again, so each
   send makes a new token; earlier ones keep working until Attila presses **Replace club link** in admin,
-  which revokes them all at once and sends a new one. A club that isn't Active gets `{ active: false }`
+  which revokes them all at once, calls off any link email not yet gone (queued, retrying or failed), and
+  sends a new one. A link email's token is made under a share lock on the club, so a send in progress
+  during a Replace is either called off or revoked by it. A club that isn't Active gets `{ active: false }`
   ("this link is no longer active"), and the link works again if it is reactivated.
 - The club's own token also opens its invoices (`/api/clubs/invoice`, `/pay`), so the page links to
   `/club/invoice?n=…#<club token>`; the invoice email's own link works as before.
 - The link email (`club_link`) goes to the billing contact and the enquiry's contact (once if the same).
   It is sent from admin (**Send club link**), automatically with the welcome when the "I agree" that makes
   a club Active is recorded, and on "Email me my club link" (`POST /api/clubs/link { email }`): any Active
-  club with that billing or enquiry address, to that club's contacts; always the same 202 answer;
+  club with that billing or enquiry address, to that club's contacts; always the same 202 answer, given
+  before the lookup so the time taken doesn't tell either;
   limited like the order page's "Email me my links" (`LINKS_LIMIT_PER_IP_HOUR`, `LINKS_LIMIT_PER_EMAIL_DAY`).
 - `club_link_events` records each send, replace, request and welcome with the club and the time, never the
   token or an address; the club's admin page lists them. Page views aren't recorded.

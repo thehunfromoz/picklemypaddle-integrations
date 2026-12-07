@@ -510,18 +510,29 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   }
   let clubLink: TemplateContext['clubLink'];
   if (payload.clubLinkReason) {
-    // A link for a club that has stopped being Active in the meantime would only say "no longer active".
-    if (club.status !== 'active') {
-      await settle(db, row.id, { state: 'suppressed', error: 'club_not_active' }, now);
-      log('email_suppressed', { ...ref, reason: 'club_not_active' });
+    // The token is made under a share lock on the club, after checking this email is still wanted: a
+    // Replace (which locks the club for update) either waits for it and then revokes it, or has already
+    // called this email off. So a link queued before a Replace never brings a working token.
+    const token = newStatusToken();
+    const made = await db.tx(async (q) => {
+      const { rows: c } = await q.query<{ status: string }>('SELECT status FROM clubs WHERE id = $1 FOR SHARE', [row.club_id]);
+      // A link for a club that has stopped being Active in the meantime would only say "no longer active".
+      if (c[0]?.status !== 'active') return 'club_not_active' as const;
+      const { rows: o } = await q.query<{ state: string }>('SELECT state FROM outbox WHERE id = $1', [row.id]);
+      if (o[0]?.state !== 'sending') return 'replaced' as const;
+      const { rows: t } = await q.query<{ id: string }>(
+        'INSERT INTO club_link_tokens (club_id, token_hash, created_at) VALUES ($1, $2, $3) RETURNING id',
+        [row.club_id, hashToken(token), now],
+      );
+      return String(t[0]!.id);
+    });
+    if (made === 'club_not_active' || made === 'replaced') {
+      // A Replace has already settled the row; only a club no longer Active is settled here.
+      if (made === 'club_not_active') await settle(db, row.id, { state: 'suppressed', error: made }, now);
+      log('email_suppressed', { ...ref, reason: made });
       return 'suppressed';
     }
-    const token = newStatusToken();
-    const { rows: t } = await db.query<{ id: string }>(
-      'INSERT INTO club_link_tokens (club_id, token_hash, created_at) VALUES ($1, $2, $3) RETURNING id',
-      [row.club_id, hashToken(token), now],
-    );
-    tokenId = String(t[0]!.id);
+    tokenId = made;
     clubLink = { url: `${settings.siteUrl}/club#${token}`, reason: payload.clubLinkReason };
   }
   // The billing contact is greeted by their name; anyone else (the enquiry's contact) by theirs.

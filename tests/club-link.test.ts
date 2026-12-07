@@ -15,10 +15,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBatch, createClub, expectedBackBy, findBatch, invoiceBatch, setClubActive } from '../src/clubs/clubs.js';
 import { recordAcceptance, sendAgreement } from '../src/clubs/agreements.js';
 import { createLead, moveClub, validateLead } from '../src/clubs/leads.js';
-import { clubPageForToken, linkEvents, requestClubLink, sendClubLink } from '../src/clubs/link.js';
+import { clubLinkRequestsSettled, clubPageForToken, linkEvents, requestClubLink, sendClubLink } from '../src/clubs/link.js';
 import { DEFAULT_SELLER } from '../src/documents/documents.js';
 import { processOutbox } from '../src/email/outbox.js';
-import type { EmailMessage } from '../src/email/sender.js';
+import { SendError, type EmailMessage } from '../src/email/sender.js';
 import { hashToken } from '../src/orders/model.js';
 import { makeAdmin } from './helpers/admin.js';
 import { makeApp, SITE, type TestApp } from './helpers/app.js';
@@ -48,8 +48,11 @@ const sendMail = async () => {
   return sent;
 };
 const tokenIn = (m: EmailMessage) => /\/club#([A-Za-z0-9_-]{43})/.exec(m.text)?.[1];
-const api = (path: string, body: unknown) =>
-  t.app.request(`/api/clubs/${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+const api = async (path: string, body: unknown) => {
+  const r = await t.app.request(`/api/clubs/${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  await clubLinkRequestsSettled(); // "Email me my club link" works after answering
+  return r;
+};
 const page = async (token: string) => {
   const r = await api('page', { token });
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
@@ -109,6 +112,45 @@ describe('AC1: the link, its token and how it is sent', () => {
     expect(m.text).toContain('It replaces the earlier one, which no longer works.');
     expect((await page(tokenIn(m)!)).status).toBe(200);
     expect((await page(first)).body).toMatchObject({ error: 'invalid_link' });
+  });
+
+  it('Replace calls off link emails not yet gone (retrying or failed): they never bring a working link', async () => {
+    const club = await activeClub();
+    const outbox = (send: () => Promise<{ id: string }>) =>
+      processOutbox({ db: t.db, sender: { name: 'fake', send }, settings: { isProduction: false, allowList: ALLOW, siteUrl: SITE, adminUrl: null }, now: () => t.clock.now });
+    // Sent to the old address; the provider is briefly away, so it waits to retry.
+    await sendClubLink(t.db, club.id, { replace: false, now: t.clock.now });
+    await outbox(async () => { throw new SendError('provider_down', false); });
+    expect((await t.db.query<{ state: string }>(`SELECT state FROM outbox WHERE template = 'club_link'`)).rows).toEqual([{ state: 'pending' }]);
+    // A temporary failure keeps its token (the email may have gone); the retry would make another.
+    expect(Number((await t.db.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens WHERE revoked_at IS NULL')).rows[0]!.n)).toBe(1);
+
+    // The billing address is corrected and the link replaced.
+    await t.db.query(`UPDATE clubs SET billing_email = 'attila+new@test.picklemypaddle.com' WHERE id = $1`, [club.id]);
+    await sendClubLink(t.db, club.id, { replace: true, now: t.clock.now });
+    t.clock.now = new Date(t.clock.now.getTime() + 24 * 3600_000); // well past any retry time
+    const sent = await sendMail();
+    expect(sent.map((m) => m.to)).toEqual(['attila+new@test.picklemypaddle.com']);
+    expect((await t.db.query<{ recipient: string; state: string; last_error: string | null }>(`SELECT recipient, state, last_error FROM outbox WHERE template = 'club_link' ORDER BY id`)).rows).toEqual([
+      { recipient: BILLING, state: 'suppressed', last_error: 'replaced' },
+      { recipient: 'attila+new@test.picklemypaddle.com', state: 'sent', last_error: null },
+    ]);
+    const live = (await t.db.query<{ token_hash: Buffer }>('SELECT token_hash FROM club_link_tokens WHERE revoked_at IS NULL')).rows;
+    expect(live).toHaveLength(1);
+    expect(Buffer.compare(live[0]!.token_hash, hashToken(tokenIn(sent[0]!)!))).toBe(0);
+  });
+
+  it('a link email that certainly didn’t go leaves no token behind; one that may have gone keeps it', async () => {
+    const club = await activeClub();
+    const outbox = (err: SendError) =>
+      processOutbox({ db: t.db, sender: { name: 'fake', send: async () => { throw err; } }, settings: { isProduction: false, allowList: ALLOW, siteUrl: SITE, adminUrl: null }, now: () => t.clock.now });
+    await sendClubLink(t.db, club.id, { replace: false, now: t.clock.now });
+    await outbox(new SendError('rejected', true));
+    expect((await t.db.query<{ state: string }>(`SELECT state FROM outbox WHERE template = 'club_link'`)).rows).toEqual([{ state: 'failed' }]);
+    expect(Number((await t.db.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens')).rows[0]!.n)).toBe(0);
+    await sendClubLink(t.db, club.id, { replace: false, now: t.clock.now });
+    await outbox(new SendError('timeout', false));
+    expect(Number((await t.db.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens')).rows[0]!.n)).toBe(1);
   });
 
   it('only an Active club has a link; a link queued before the club went inactive isn’t sent', async () => {
@@ -251,6 +293,19 @@ describe('AC2 and AC3: what the page shows', () => {
     const number = (await findBatch(t.db, theirs.reference))!.invoice!.number;
     expect((await api('invoice', { token, number })).status).toBe(404);
     expect((await api('pay', { token, number })).status).toBe(404);
+  });
+
+  it('a replaced club token no longer opens the club’s own invoice', async () => {
+    const club = await activeClub();
+    const b = await createBatch(t.db, { clubId: club.id, collectedOn: '2026-12-02', paddleCount: 2, notes: null, now: t.clock.now });
+    await invoiceBatch({ db: t.db, seller, isProduction: false, now: t.clock.now, payByCard: false }, { reference: b.reference, unchangedCount: 0 });
+    await sendMail();
+    await sendClubLink(t.db, club.id, { replace: false, now: t.clock.now });
+    const token = tokenIn((await sendMail())[0]!)!;
+    const number = (await findBatch(t.db, b.reference))!.invoice!.number;
+    expect((await api('invoice', { token, number })).status).toBe(200);
+    await sendClubLink(t.db, club.id, { replace: true, now: t.clock.now });
+    expect((await api('invoice', { token, number })).status).toBe(404);
   });
 
   it('the club token opens its own invoices and pays them by card through (fake) Stripe', async () => {
