@@ -49,7 +49,7 @@ import { documentListPage, documentPage, documentsSection } from './document-pag
 import { html } from './html.js';
 import { CODE_STATES, codePrefixes, createCodes, DiscountCodeError, findCode, listCodes, setCodeActive, setCodeNote, usesOf, type CodeState } from '../orders/discounts.js';
 import type { DiscountKind } from '../orders/rules.js';
-import { parseTurnaround, sydneyDate, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
+import { parseTurnaround, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { addNote, listOrders, loadOrder, MAX_NOTE, outboxRow, photoPath } from './data.js';
 import { adminGuard, type AdminIdentity } from './guard.js';
 import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type Flash, type PageContext } from './pages.js';
@@ -57,6 +57,7 @@ import { ADMIN_CSS } from './style.js';
 import { batchesPage, batchPage, clubPage, clubsPage } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, recordAcceptance, sendAgreement } from '../clubs/agreements.js';
+import { linkEvents, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
 import {
@@ -119,7 +120,9 @@ const DONE: Record<string, string> = {
   stage_moved: 'Moved along the pipeline.',
   agreement_sent: 'The agreement is queued: its email goes out within a minute.',
   agreement_accepted: 'Acceptance recorded.',
-  agreement_accepted_active: 'Acceptance recorded: the club is now Active.',
+  agreement_accepted_active: 'Acceptance recorded: the club is now Active, and its contacts are emailed the club link.',
+  link_sent: 'The club link is queued: its email goes out within a minute.',
+  link_replaced: 'Replaced: every earlier club link has stopped working, and the new one is queued to the club’s contacts.',
   meeting_saved: 'Meeting saved.',
   fulfilment_saved: 'Saved how this club’s batches travel.',
   venue_saved: 'Saved the venue. The pickup-or-post default was worked out again.',
@@ -491,7 +494,7 @@ export function createAdminApp(deps: AdminDeps) {
     notes: field(body, 'notes') ?? null,
   });
   const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: Partial<Club>) =>
-    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction)), status);
+    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id)), status);
   const seller = deps.seller ?? DEFAULT_SELLER;
 
   app.get('/admin/clubs', async (c) => c.html(clubsPage(ctx(c), await listClubs(deps.db), flashOf(c))));
@@ -616,11 +619,30 @@ export function createAdminApp(deps: AdminDeps) {
       return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
     }
   });
+  // SCRUM-95: the club's private link. Send makes a new link (earlier ones keep working); Replace stops them all first.
+  for (const kind of ['send', 'replace'] as const) {
+    app.post(`/admin/clubs/:id/link/${kind}`, async (c) => {
+      const club = await findClub(deps.db, c.req.param('id'));
+      if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
+      try {
+        const r = await sendClubLink(deps.db, club.id, { replace: kind === 'replace', now: now() });
+        log('admin_club_link', { club: club.id, kind, recipients: r.recipients });
+        return c.redirect(`/admin/clubs/${club.id}?done=${kind === 'replace' ? 'link_replaced' : 'link_sent'}`, 303);
+      } catch (err) {
+        if (!(err instanceof ClubError)) throw err;
+        return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+      }
+    });
+  }
   app.post('/admin/clubs/:id/batches', async (c) => {
     const club = await findClub(deps.db, c.req.param('id'));
     if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
     const body = await c.req.parseBody();
     const count = field(body, 'paddleCount') ?? '';
+    // SCRUM-95: the batch's turnaround, fixed once recorded (SCRUM-105's rule for orders).
+    const turnaroundField = field(body, 'turnaround');
+    const turnaround = turnaroundField === undefined ? TURNAROUND_BUSINESS_DAYS : parseTurnaround(turnaroundField);
+    if (turnaround === null) return clubPageFor(c, club, { kind: 'error', text: `The turnaround is a whole number of business days, ${TURNAROUND_MIN} to ${TURNAROUND_MAX}.` }, 400);
     try {
       const batch = await createBatch(deps.db, {
         clubId: club.id,
@@ -629,6 +651,7 @@ export function createAdminApp(deps: AdminDeps) {
         inboundTracking: field(body, 'inboundTracking') ?? null,
         paddleCount: /^\d{1,3}$/.test(count) ? Number(count) : NaN,
         notes: field(body, 'notes') ?? null,
+        turnaroundDays: turnaround,
         now: now(),
       });
       log('admin_batch_created', { batch: batch.reference, paddles: batch.paddleCount });

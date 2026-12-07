@@ -258,7 +258,12 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await page.getByLabel('Who replied').fill('Jo Treasurer');
   await page.getByLabel(/Note \(optional, only you see it\)/).fill('Replied by email');
   await page.getByRole('button', { name: 'Record acceptance' }).click();
-  await expect(page.getByRole('status')).toHaveText('Acceptance recorded: the club is now Active.');
+  await expect(page.getByRole('status')).toHaveText('Acceptance recorded: the club is now Active, and its contacts are emailed the club link.');
   await expect(page.locator('h1 .badge:not(.test)')).toHaveText('Active');
   await expect(page.getByRole('cell', { name: /Jo Treasurer/ })).toBeVisible();
+  // SCRUM-95: the welcome brought the club its private link; it can be sent again or replaced.
+  await expect(page.getByRole('heading', { name: 'Club link' })).toBeVisible();
+  await expect(page.getByText('Link sent with the welcome, when the “I agree” was recorded')).toBeVisible();
+  await page.getByRole('button', { name: 'Replace club link' }).click();
+  await expect(page.getByRole('status')).toContainText('every earlier club link has stopped working');
 });

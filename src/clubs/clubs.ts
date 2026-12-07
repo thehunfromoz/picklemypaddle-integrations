@@ -18,7 +18,7 @@ import type { Db, Queryable } from '../db/db.js';
 import { DocumentError, issueClubInvoice, type Seller } from '../documents/documents.js';
 import { quotePostage } from '../pricing/postage.js';
 import { enqueueBatchEmail, isAllowed } from '../email/outbox.js';
-import { ISO_DATE_RE, sydneyDate } from '../orders/dates.js';
+import { backInPostBy, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { isValidAbn } from '../pricing/terms.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
@@ -112,9 +112,19 @@ export interface Batch {
   returnedOn: string | null;
   unchangedCount: number;
   notes: string | null;
+  /** SCRUM-95: business days to get it back, set when it was recorded (null: recorded before, the default). */
+  turnaroundDays: number | null;
   /** The invoice issued when the batch was re-gritted, if any, and what is still owing on it. */
   invoice: { id: string; number: string; totalCents: number; dueOn: string | null; balanceCents: number } | null;
 }
+
+/**
+ * SCRUM-95: when the club can expect a batch back: the day it came into our hands plus its
+ * turnaround in NSW business days (the default for batches recorded before turnarounds were kept).
+ * Null once it is back, or cancelled.
+ */
+export const expectedBackBy = (b: Pick<Batch, 'collectedOn' | 'turnaroundDays' | 'returnedOn' | 'status'>): string | null =>
+  b.returnedOn || b.status === 'returned' || b.status === 'cancelled' ? null : backInPostBy(b.collectedOn, b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS);
 
 /** An invoiced batch past its due date with something still owing (SCRUM-85 AC6: flagged, never chased). */
 export const isOverdue = (b: Batch, today: string) =>
@@ -317,7 +327,7 @@ export function newBatchReference(): string {
 
 const BATCH_SELECT = `
   SELECT b.id, b.reference, b.club_id, c.name AS club_name, b.status, b.status_changed_at, b.collected_on::text AS collected_on,
-         b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes,
+         b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days,
          d.id AS invoice_id, d.number AS invoice_number, d.total_cents AS invoice_total, d.due_on::text AS invoice_due,
          (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS invoice_paid
     FROM batches b JOIN clubs c ON c.id = b.club_id
@@ -338,6 +348,7 @@ interface BatchRow {
   returned_on: string | null;
   unchanged_count: number;
   notes: string | null;
+  turnaround_days: number | null;
   invoice_id: string | null;
   invoice_number: string | null;
   invoice_total: number | null;
@@ -360,6 +371,7 @@ const toBatch = (r: BatchRow): Batch => ({
   returnedOn: r.returned_on,
   unchangedCount: Number(r.unchanged_count),
   notes: r.notes,
+  turnaroundDays: r.turnaround_days === null ? null : Number(r.turnaround_days),
   invoice: r.invoice_id && r.invoice_number
     ? { id: String(r.invoice_id), number: r.invoice_number, totalCents: Number(r.invoice_total), dueOn: r.invoice_due, balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0) }
     : null,
@@ -398,8 +410,12 @@ export function cleanTracking(v: string | null | undefined): string {
 /** Records a batch collected from, or received by post from, an active club (SCRUM-85 AC2). */
 export async function createBatch(
   db: Db,
-  args: { clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null },
+  args: { clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null; turnaroundDays?: number },
 ): Promise<Batch> {
+  const turnaround = args.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS;
+  if (!Number.isInteger(turnaround) || turnaround < TURNAROUND_MIN || turnaround > TURNAROUND_MAX) {
+    throw new ClubError('turnaround_invalid', `The turnaround is a whole number of business days, ${TURNAROUND_MIN} to ${TURNAROUND_MAX}.`);
+  }
   if (!isDate(args.collectedOn)) throw new ClubError('bad_date', 'Give the collection date.');
   if (args.collectedOn > sydneyDate(args.now)) throw new ClubError('future_date', 'The collection date can’t be in the future.');
   checkCount(args.paddleCount, 'The paddle count');
@@ -418,9 +434,9 @@ export async function createBatch(
       const reference = newBatchReference();
       await db.tx(async (q) => {
         await q.query(
-          `INSERT INTO batches (reference, club_id, status, status_changed_at, collected_on, paddle_count, notes, method, inbound_tracking, created_at, updated_at)
-           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $3, $3)`,
-          [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null],
+          `INSERT INTO batches (reference, club_id, status, status_changed_at, collected_on, paddle_count, notes, method, inbound_tracking, turnaround_days, created_at, updated_at)
+           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $3, $3)`,
+          [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null, turnaround],
         );
         await enqueueClubCrmSync(q, club.id, args.now);
       });

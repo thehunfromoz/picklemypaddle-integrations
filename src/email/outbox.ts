@@ -85,6 +85,8 @@ export interface EmailPayload {
   duplicate?: boolean;
   /** Club agreement (SCRUM-94): the club_agreements row this email sends. */
   agreementId?: string;
+  /** SCRUM-95: the club's private link, and why it is being sent. A fresh token is made when it goes. */
+  clubLinkReason?: 'sent' | 'replaced' | 'requested' | 'welcome';
 }
 
 // ── Allow-list ────────────────────────────────────────────────────────────────
@@ -167,6 +169,31 @@ export async function enqueueClubEmail(
   );
 }
 
+/**
+ * SCRUM-95: queues the club link email, inside the caller's transaction, to each of the club's
+ * contacts: the billing contact and the enquiry's contact, once if they're the same address.
+ * Returns how many were queued.
+ */
+export async function enqueueClubLinkEmails(
+  q: Queryable,
+  clubId: string,
+  now: Date,
+  reason: NonNullable<EmailPayload['clubLinkReason']>,
+): Promise<number> {
+  const { rows } = await q.query<{ id: string }>(
+    `INSERT INTO outbox (kind, club_id, template, recipient, payload, next_attempt_at, created_at, updated_at)
+     SELECT 'email', c.id, 'club_link', r.email, $2::jsonb, $3::timestamptz, $3::timestamptz, $3::timestamptz
+       FROM clubs c
+       CROSS JOIN LATERAL (
+         SELECT DISTINCT ON (lower(e)) e AS email FROM unnest(ARRAY[c.billing_email, c.contact_email]) AS e WHERE e IS NOT NULL ORDER BY lower(e)
+       ) r
+      WHERE c.id = $1::uuid
+     RETURNING id`,
+    [clubId, JSON.stringify({ clubLinkReason: reason } satisfies EmailPayload), now],
+  );
+  return rows.length;
+}
+
 // ── Sending ───────────────────────────────────────────────────────────────────
 
 interface OutboxRow {
@@ -233,12 +260,16 @@ export async function processOutbox(deps: OutboxDeps, batch = 20): Promise<Outbo
   return run;
 }
 
+/**
+ * Records how a claimed row went. Only a row still being sent is changed: a club link email that a
+ * Replace called off while it was being sent stays called off, and is never put back to retry.
+ */
 async function settle(db: Db, id: string, fields: { state: string; error?: string | null; providerId?: string | null; nextAt?: Date }, now: Date) {
   await db.query(
     `UPDATE outbox SET state = $2::text, last_error = $3::text, provider_id = COALESCE($4::text, provider_id), updated_at = $5::timestamptz,
             next_attempt_at = COALESCE($6::timestamptz, next_attempt_at),
             done_at = CASE WHEN $2::text IN ('sent', 'failed', 'suppressed') THEN $5::timestamptz ELSE NULL END
-      WHERE id = $1`,
+      WHERE id = $1 AND state = 'sending'`,
     [id, fields.state, fields.error ?? null, fields.providerId ?? null, now, fields.nextAt ?? null],
   );
 }
@@ -446,8 +477,8 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
 async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promise<keyof OutboxRun> {
   const { db, settings } = deps;
   const ref = { outbox: Number(row.id), template: row.template };
-  const { rows: clubs } = await db.query<{ name: string; contact_name: string | null; billing_name: string | null }>(
-    'SELECT name, contact_name, billing_name FROM clubs WHERE id = $1',
+  const { rows: clubs } = await db.query<{ name: string; contact_name: string | null; billing_name: string | null; billing_email: string | null; status: string }>(
+    'SELECT name, contact_name, billing_name, billing_email, status FROM clubs WHERE id = $1',
     [row.club_id],
   );
   const club = clubs[0];
@@ -481,13 +512,43 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
       url: `${settings.siteUrl}/club/agreement#${token}`,
     };
   }
+  let clubLink: TemplateContext['clubLink'];
+  if (payload.clubLinkReason) {
+    // The token is made under a share lock on the club, after checking this email is still wanted: a
+    // Replace (which locks the club for update) either waits for it and then revokes it, or has already
+    // called this email off. So a link queued before a Replace never brings a working token.
+    const token = newStatusToken();
+    const made = await db.tx(async (q) => {
+      const { rows: c } = await q.query<{ status: string }>('SELECT status FROM clubs WHERE id = $1 FOR SHARE', [row.club_id]);
+      // A link for a club that has stopped being Active in the meantime would only say "no longer active".
+      if (c[0]?.status !== 'active') return 'club_not_active' as const;
+      const { rows: o } = await q.query<{ state: string }>('SELECT state FROM outbox WHERE id = $1', [row.id]);
+      if (o[0]?.state !== 'sending') return 'replaced' as const;
+      const { rows: t } = await q.query<{ id: string }>(
+        'INSERT INTO club_link_tokens (club_id, token_hash, created_at) VALUES ($1, $2, $3) RETURNING id',
+        [row.club_id, hashToken(token), now],
+      );
+      return String(t[0]!.id);
+    });
+    if (made === 'club_not_active' || made === 'replaced') {
+      // A Replace has already settled the row; only a club no longer Active is settled here.
+      if (made === 'club_not_active') await settle(db, row.id, { state: 'suppressed', error: made }, now);
+      log('email_suppressed', { ...ref, reason: made });
+      return 'suppressed';
+    }
+    tokenId = made;
+    clubLink = { url: `${settings.siteUrl}/club#${token}`, reason: payload.clubLinkReason };
+  }
+  // The billing contact is greeted by their name; anyone else (the enquiry's contact) by theirs.
+  const isBilling = !!club.billing_email && row.recipient?.toLowerCase() === club.billing_email.toLowerCase();
   const ctx: TemplateContext = {
     test: !settings.isProduction,
     siteUrl: settings.siteUrl,
-    firstName: firstName(club.contact_name ?? club.billing_name ?? club.name),
+    firstName: firstName((clubLink && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
     club: { name: club.name },
-    enquiry: !agreement,
+    enquiry: !agreement && !clubLink,
     agreement,
+    clubLink,
     duplicate: payload.duplicate,
     adminUrl: settings.adminUrl ? `${settings.adminUrl}/admin/clubs/${row.club_id}` : null,
   };
@@ -501,7 +562,7 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     const code = err instanceof SendError ? err.code : `render:${(err as Error)?.name ?? 'error'}`;
     const permanent = err instanceof SendError ? err.permanent : true;
     // As for invoices: delete the link's token only when the email certainly didn't go.
-    if (tokenId && permanent) await db.query('DELETE FROM club_agreement_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
+    if (tokenId && permanent) await db.query(`DELETE FROM ${clubLink ? 'club_link_tokens' : 'club_agreement_tokens'} WHERE id = $1`, [tokenId]).catch(() => undefined);
     if (permanent || row.attempts >= MAX_ATTEMPTS) {
       await settle(db, row.id, { state: 'failed', error: code }, now);
       logError('email_failed', err, { ...ref, code, attempt: row.attempts });

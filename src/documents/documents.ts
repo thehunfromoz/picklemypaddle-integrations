@@ -23,6 +23,7 @@ import type { Queryable } from '../db/db.js';
 import { enqueueBatchEmail, enqueueOrderEmail } from '../email/outbox.js';
 import { CLUB_REPLY_TO } from '../email/sender.js';
 import { sydneyDate } from '../orders/dates.js';
+import { CLUB_LINK_OWNS_BATCH } from '../clubs/model.js';
 import { clubInvoiceAmounts, clubTreatment, GST_PERCENT, gstIncluded, termsOn, type TaxTreatment } from '../pricing/terms.js';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'credit_note';
@@ -548,8 +549,10 @@ export async function clubDocumentForToken(q: Queryable, token: unknown, number:
   if (typeof number !== 'string' || !/^PMP-(INV|CN)-\d{4,}$/.test(number)) return null;
   const { rows } = await q.query<DocumentRow>(
     `SELECT d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method
-       FROM document_tokens t JOIN documents d ON d.id = t.document_id
-      WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2 AND d.number = $3 AND d.batch_id IS NOT NULL`,
+       FROM documents d JOIN batches b ON b.id = d.batch_id
+      WHERE d.number = $3
+        AND (EXISTS (SELECT 1 FROM document_tokens t WHERE t.document_id = d.id AND t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2)
+             OR ${CLUB_LINK_OWNS_BATCH('$1')})`,
     [createHash('sha256').update(token, 'utf8').digest(), new Date(now.getTime() - CLUB_LINK_DAYS * 86_400_000), number],
   );
   return rows[0] ? view(rows[0]) : null;
