@@ -260,12 +260,16 @@ export async function processOutbox(deps: OutboxDeps, batch = 20): Promise<Outbo
   return run;
 }
 
+/**
+ * Records how a claimed row went. Only a row still being sent is changed: a club link email that a
+ * Replace called off while it was being sent stays called off, and is never put back to retry.
+ */
 async function settle(db: Db, id: string, fields: { state: string; error?: string | null; providerId?: string | null; nextAt?: Date }, now: Date) {
   await db.query(
     `UPDATE outbox SET state = $2::text, last_error = $3::text, provider_id = COALESCE($4::text, provider_id), updated_at = $5::timestamptz,
             next_attempt_at = COALESCE($6::timestamptz, next_attempt_at),
             done_at = CASE WHEN $2::text IN ('sent', 'failed', 'suppressed') THEN $5::timestamptz ELSE NULL END
-      WHERE id = $1`,
+      WHERE id = $1 AND state = 'sending'`,
     [id, fields.state, fields.error ?? null, fields.providerId ?? null, now, fields.nextAt ?? null],
   );
 }

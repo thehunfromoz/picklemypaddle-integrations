@@ -140,6 +140,31 @@ describe('AC1: the link, its token and how it is sent', () => {
     expect(Buffer.compare(live[0]!.token_hash, hashToken(tokenIn(sent[0]!)!))).toBe(0);
   });
 
+  it('a Replace while a link email is being sent: if that send then fails for now, it is never retried', async () => {
+    const club = await activeClub();
+    await sendClubLink(t.db, club.id, { replace: false, now: t.clock.now });
+    let replacedDuringSend = false;
+    await processOutbox({
+      db: t.db,
+      sender: {
+        name: 'fake',
+        send: async () => {
+          if (!replacedDuringSend) {
+            replacedDuringSend = true;
+            await sendClubLink(t.db, club.id, { replace: true, now: t.clock.now }); // Attila presses Replace meanwhile
+          }
+          throw new SendError('timeout', false);
+        },
+      },
+      settings: { isProduction: false, allowList: ALLOW, siteUrl: SITE, adminUrl: null },
+      now: () => t.clock.now,
+    });
+    const rows = (await t.db.query<{ state: string; last_error: string | null }>(`SELECT state, last_error FROM outbox WHERE template = 'club_link' ORDER BY id`)).rows;
+    expect(rows[0]).toEqual({ state: 'suppressed', last_error: 'replaced' }); // not put back to 'pending'
+    // The token made for the called-off email was revoked by the Replace; nothing else is live yet.
+    expect(Number((await t.db.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens WHERE revoked_at IS NULL')).rows[0]!.n)).toBe(0);
+  });
+
   it('a link email that certainly didn’t go leaves no token behind; one that may have gone keeps it', async () => {
     const club = await activeClub();
     const outbox = (err: SendError) =>
