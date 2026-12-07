@@ -20,8 +20,8 @@ bash ci/container-test.sh     # the image under QEMU -cpu Penryn with a real Pos
 
 - **Status changes go through `src/orders/transitions.ts`**, which also queues the email and the CRM sync.
 - `src/orders/rules.ts` is copied byte-for-byte into the site; change both, this one first.
-- **home-server's CPU predates x86-64-v2:** check any new native dependency or base image against it
-  (the container test runs under Penryn for this reason).
+- **Images run on amd64 (production) and arm64 (staging, home-vps1):** check any new native dependency
+  or base image on both, and on the old Penryn CPU until SCRUM-110 retires that container test.
 - A new required setting also goes in infra CI's "Real site image runs behind the gateway" job and
   in `docs/as-built.md`'s secrets table.
 - Dummy secrets in tests are assembled at runtime, so push protection doesn't reject them.

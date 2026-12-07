@@ -588,6 +588,30 @@ members' details, so only the club's name and billing details are held here.
 - Agreement 0.3 (0.2 was sent to a staging test club, so it is left as it was) carries Attila's UAT
   wording; the Schedule shows the venue, how batches travel and the list version.
 
+## The club's private link (SCRUM-95, decided 11 Nov and 7 Dec 2026)
+
+- One link per club (not per person), `/club#<token>`, and no login. The site's page posts the token to
+  `POST /api/clubs/page` and shows the club's name and each batch (not cancelled ones): collected date,
+  paddles, status, returned date, the expected return date, and its invoice (number, total, balance, "Due
+  before return", Pay by card). Never members' data, contact details, notes or another club's batches.
+- The token is 256-bit and only its hash is kept (`club_link_tokens`). A hash can't be sent again, so each
+  send makes a new token; earlier ones keep working until Attila presses **Replace club link** in admin,
+  which revokes them all at once and sends a new one. A club that isn't Active gets `{ active: false }`
+  ("this link is no longer active"), and the link works again if it is reactivated.
+- The club's own token also opens its invoices (`/api/clubs/invoice`, `/pay`), so the page links to
+  `/club/invoice?n=…#<club token>`; the invoice email's own link works as before.
+- The link email (`club_link`) goes to the billing contact and the enquiry's contact (once if the same).
+  It is sent from admin (**Send club link**), automatically with the welcome when the "I agree" that makes
+  a club Active is recorded, and on "Email me my club link" (`POST /api/clubs/link { email }`): any Active
+  club with that billing or enquiry address, to that club's contacts; always the same 202 answer;
+  limited like the order page's "Email me my links" (`LINKS_LIMIT_PER_IP_HOUR`, `LINKS_LIMIT_PER_EMAIL_DAY`).
+- `club_link_events` records each send, replace, request and welcome with the club and the time, never the
+  token or an address; the club's admin page lists them. Page views aren't recorded.
+- **Turnaround on a batch:** `batches.turnaround_days` (1 to 65, default `TURNAROUND_BUSINESS_DAYS`), set
+  on the admin's "Record a batch received" form and fixed after (as for orders, SCRUM-105). Expected back
+  by = the day it came into our hands + that many NSW business days. Batches recorded before it use the default.
+- Not yet: tags (SCRUM-97) and upcoming pickups (SCRUM-96).
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

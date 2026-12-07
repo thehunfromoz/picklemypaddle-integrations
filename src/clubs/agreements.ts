@@ -6,7 +6,8 @@
  *    moves to Agreement sent. A version already sent is shown again, not edited; a change is a new
  *    version. A newer version can be sent to an Active club; the version it accepted stays on record.
  *  - Record: replies are read by hand from Gmail. Attila records the version, the date of the reply
- *    and who replied; the club then becomes Active (it needs its billing details first).
+ *    and who replied; the club then becomes Active (it needs its billing details first), and its
+ *    contacts are emailed the club's private link (SCRUM-95).
  *  - Gate: pickups (SCRUM-96) can't be requested until the club has accepted a version:
  *    `requireAcceptedAgreement`.
  */
@@ -14,7 +15,8 @@ import { FULFILMENT_LABELS, type Fulfilment } from './service-area.js';
 import type { Db, Queryable } from '../db/db.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 import { CLUB_LINK_DAYS } from '../documents/documents.js';
-import { enqueueClubEmail } from '../email/outbox.js';
+import { enqueueClubEmail, enqueueClubLinkEmails } from '../email/outbox.js';
+import { logLinkEvent } from './link.js';
 import { ISO_DATE_RE, sydneyDate } from '../orders/dates.js';
 import { hashToken, TOKEN_RE } from '../orders/model.js';
 import { agreementSha, AGREEMENT_VERSIONS, liveAgreement, versionByNumber, type AgreementSection, type AgreementVersion } from './agreement-versions.js';
@@ -216,8 +218,11 @@ export async function recordAcceptance(
       'UPDATE club_agreements SET accepted_on = $2::date, accepted_by = $3, accepted_note = $4, accepted_recorded_at = $5 WHERE id = $1',
       [row.id, args.acceptedOn, acceptedBy, note || null, args.now],
     );
-    if (becomesActive) await q.query(`UPDATE clubs SET status = 'active', updated_at = $2, last_activity_at = $2 WHERE id = $1::uuid`, [args.clubId, args.now]);
-    else await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [args.clubId, args.now]);
+    if (becomesActive) {
+      await q.query(`UPDATE clubs SET status = 'active', updated_at = $2, last_activity_at = $2 WHERE id = $1::uuid`, [args.clubId, args.now]);
+      // SCRUM-95 (decided 7 Dec 2026): the welcome brings the club its private page's link.
+      if ((await enqueueClubLinkEmails(q, args.clubId, args.now, 'welcome')) > 0) await logLinkEvent(q, args.clubId, 'welcome', args.now);
+    } else await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [args.clubId, args.now]);
     await enqueueClubCrmSync(q, args.clubId, args.now);
     return { becameActive: becomesActive };
   });

@@ -20,3 +20,11 @@ export function meetingText(c: { meetingOn: string | null; meetingTime: string |
   const d = new Date(`${c.meetingOn}T00:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   return [d.replace(/,/g, ''), c.meetingTime, c.meetingMinutes ? `${c.meetingMinutes} min` : null].filter(Boolean).join(', ');
 }
+
+/**
+ * SQL that is true when $tokenParam is a live link token of the Active club that owns batch `b`:
+ * the club page's links to its invoices (and Pay by card) use the club's own token.
+ */
+export const CLUB_LINK_OWNS_BATCH = (tokenParam: string) =>
+  `EXISTS (SELECT 1 FROM club_link_tokens lt JOIN clubs lc ON lc.id = lt.club_id
+            WHERE lt.token_hash = ${tokenParam} AND lt.revoked_at IS NULL AND lc.status = 'active' AND lt.club_id = b.club_id)`;

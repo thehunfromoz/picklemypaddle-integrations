@@ -19,6 +19,7 @@ import { PaymentError, SESSION_MINUTES, type ApplyOutcome, type PaymentDeps, typ
 import { CLUB_LINK_DAYS } from '../documents/documents.js';
 import { enqueueBatchEmail } from '../email/outbox.js';
 import { ClubError } from './clubs.js';
+import { CLUB_LINK_OWNS_BATCH } from './model.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 /** Why a card payment for a club invoice wasn't applied, in words (admin page and Attila's alert). */
@@ -151,8 +152,10 @@ export async function invoiceForToken(q: Queryable, token: unknown, number: unkn
   if (typeof token !== 'string' || !TOKEN_RE.test(token) || typeof number !== 'string' || !/^PMP-INV-\d{4,}$/.test(number)) return null;
   const { rows } = await q.query<{ id: string; number: string; batch_id: string; reference: string; billing_email: string }>(
     `SELECT d.id, d.number, b.id AS batch_id, b.reference, c.billing_email
-       FROM document_tokens t JOIN documents d ON d.id = t.document_id JOIN batches b ON b.id = d.batch_id JOIN clubs c ON c.id = b.club_id
-      WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2 AND d.number = $3 AND d.kind = 'invoice'`,
+       FROM documents d JOIN batches b ON b.id = d.batch_id JOIN clubs c ON c.id = b.club_id
+      WHERE d.number = $3 AND d.kind = 'invoice'
+        AND (EXISTS (SELECT 1 FROM document_tokens t WHERE t.document_id = d.id AND t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2)
+             OR ${CLUB_LINK_OWNS_BATCH('$1')})`,
     [hashToken(token), new Date(now.getTime() - CLUB_LINK_DAYS * 86_400_000), number],
   );
   const r = rows[0];

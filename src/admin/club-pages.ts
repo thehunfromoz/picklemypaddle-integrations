@@ -2,7 +2,7 @@
  * The admin's club pages (SCRUM-85): clubs and their billing details, each club's batches, and a
  * batch's page, where it is invoiced, paid, returned or cancelled.
  */
-import { BATCH_STATUS_LABELS, effectiveFulfilment, postcodeFromAddress, POSTAGE_ALLOWANCE_MIN, isOverdue, MAX_BATCH_PADDLES, MAX_TRACKING, MAX_CLUB_NOTE, type Batch, type BatchEmail, type BatchStatus, type Club, type ClubStatus } from '../clubs/clubs.js';
+import { BATCH_STATUS_LABELS, effectiveFulfilment, expectedBackBy, postcodeFromAddress, POSTAGE_ALLOWANCE_MIN, isOverdue, MAX_BATCH_PADDLES, MAX_TRACKING, MAX_CLUB_NOTE, type Batch, type BatchEmail, type BatchStatus, type Club, type ClubStatus } from '../clubs/clubs.js';
 import type { AgreementVersion } from '../clubs/agreement-versions.js';
 import { MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type ClubAgreement } from '../clubs/agreements.js';
 import { MOVES } from '../clubs/leads.js';
@@ -11,7 +11,8 @@ import { meetingText, STATUS_LABELS } from '../clubs/model.js';
 import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment } from '../clubs/payments.js';
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
-import { sydneyDate } from '../orders/dates.js';
+import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
+import { LINK_EVENT_LABELS, type ClubLinkEvent } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 
@@ -224,7 +225,30 @@ ${
 }`;
 }
 
-export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null): string {
+/** The club's private link (SCRUM-95): send it, replace it, and what has happened to it. */
+function linkSection(ctx: PageContext, club: Club, events: ClubLinkEvent[]): Html | string {
+  if (club.status !== 'active' && events.length === 0) return '';
+  return html`<h2>Club link</h2>
+<p class="small">The club’s private page, /club#…, shows its batches, invoices and when to expect each batch back. It goes to ${
+    [club.billingEmail, club.contactEmail].filter((e, i, a) => e && a.indexOf(e) === i).join(' and ') || 'the club’s contacts'
+  }. Clubs can ask for it again from that page.</p>
+${
+  club.status === 'active'
+    ? html`<div class="actions">
+<form method="post" action="/admin/clubs/${club.id}/link/send" class="inline">${csrfField(ctx)}<button type="submit" class="secondary">Send club link</button></form>
+<form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
+</div>
+<p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person.</p>`
+    : html`<p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`
+}
+${
+  events.length
+    ? html`<ul class="outbox">${events.map((e) => html`<li>${LINK_EVENT_LABELS[e.kind]} <span class="small">${when(e.at)}</span></li>`)}</ul>`
+    : html`<p class="empty">No link sent yet.</p>`
+}`;
+}
+
+export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = []): string {
   return layout(
     ctx,
     club.name,
@@ -238,6 +262,7 @@ ${crmLine(ctx, sync)}
 ${pipelineSection(ctx, club)}
 ${fulfilmentSection(ctx, club)}
 ${agreementSection(ctx, club, agreements, live, today)}
+${linkSection(ctx, club, linkEvents)}
 
 <h2>Batches</h2>
 ${batches.length ? batchRows(batches, false, today) : html`<p class="empty">No batches yet.</p>`}
@@ -252,6 +277,8 @@ ${
   <label>Received on (the day it was picked up or arrived)<input type="date" name="collectedOn" required max="${today}" value="${today}"></label>
   <label>Tracking number for the box to us (post only, optional)<input name="inboundTracking" maxlength="${MAX_TRACKING}" autocomplete="off"></label>
   <label>Number of paddles (1 to ${MAX_BATCH_PADDLES})<input name="paddleCount" required inputmode="numeric" pattern="\\d{1,3}"></label>
+  <label>Turnaround: business days to get it back (${TURNAROUND_MIN} to ${TURNAROUND_MAX}; can’t be changed later)
+  <input type="number" name="turnaround" min="${TURNAROUND_MIN}" max="${TURNAROUND_MAX}" step="1" value="${TURNAROUND_BUSINESS_DAYS}" required inputmode="numeric"></label>
   <label>Notes (optional, only you see them)<textarea name="notes" maxlength="${MAX_CLUB_NOTE}" rows="2"></textarea></label>
   <button type="submit">Record batch</button>
 </form></details>`
@@ -363,6 +390,9 @@ ${flashBox(flash)}
 <dl class="facts">
   <dt>Club</dt><dd><a href="/admin/clubs/${b.clubId}">${b.clubName}</a></dd>
   <dt>${b.method === 'post' ? 'Received by post' : 'Picked up'}</dt><dd>${calendarDay(b.collectedOn)}: ${b.paddleCount} ${b.paddleCount === 1 ? 'paddle' : 'paddles'}</dd>
+  <dt>Turnaround</dt><dd>${b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS} business days${b.turnaroundDays === null ? ' (the default: recorded before turnarounds were kept)' : ''}${
+    expectedBackBy(b) ? `: expected back by ${calendarDay(expectedBackBy(b)!)}` : ''
+  }</dd>
   ${b.inboundTracking ? html`<dt>Tracking to us</dt><dd>${b.inboundTracking}</dd>` : ''}
   ${b.returnTracking ? html`<dt>Tracking back to the club</dt><dd>${b.returnTracking}</dd>` : ''}
   ${b.returnedOn ? html`<dt>Returned</dt><dd>${calendarDay(b.returnedOn)}</dd>` : ''}

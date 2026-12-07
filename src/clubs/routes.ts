@@ -5,6 +5,9 @@
  *   POST /api/clubs/pay     { token, number } → { url } of a fresh Stripe Checkout page for what's owing
  *   POST /api/clubs/agreement { token }       → the club agreement as it was sent, for its printable page, or 404 (SCRUM-94)
  *   POST /api/clubs/paid    { sessionId }      → { paid, number } once back from Checkout
+ *   POST /api/clubs/page    { token }          → the club's private page (SCRUM-95): its batches and invoices,
+ *                                                { active: false } for a club no longer Active, or 404
+ *   POST /api/clubs/link    { email }          → 202, always the same answer: "Email me my club link" (SCRUM-95)
  *   GET  /api/clubs/lead/form                  → { open, formToken } when the "Talk to us" form loads (SCRUM-93)
  *   POST /api/clubs/lead    { …form fields }   → 201 { ok: true } and a lead in admin, or 400 { errors }
  *
@@ -19,10 +22,11 @@ import { clubDocumentForToken } from '../documents/documents.js';
 import { applySession, PaymentError, type PaymentDeps } from '../payments/payments.js';
 import { StripeError } from '../payments/stripe.js';
 import { invoiceBalance, invoiceForToken, paymentsOfInvoice, startClubPayment, METHOD_LABELS } from './payments.js';
-import { log } from '../log.js';
 import { checkFormToken, checkLimit, clientIp, hashKey, issueFormToken, recordEvent, type AbuseKeys, type Limit, type TrustedProxies } from '../orders/abuse.js';
 import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
+import { clubPageForToken, requestClubLink } from './link.js';
+import { log, logError } from '../log.js';
 
 export interface ClubRouteDeps {
   db: Db;
@@ -39,6 +43,8 @@ export interface ClubRouteDeps {
    * minimum fill time, per-address and per-email limits). Without it the routes aren't mounted.
    */
   lead?: { isProduction: boolean; emailAllowList: readonly string[]; perIpHour: number; perEmailDay: number; minFillSeconds: number };
+  /** SCRUM-95: "Email me my club link" limits, as the order page's "Email me my links". */
+  linkRequests?: { perIpHour: number; perEmailDay: number };
   /** Whether this is production (a test page banner otherwise). Defaults to production: the safe side. */
   isProduction?: boolean;
   now?: () => Date;
@@ -101,6 +107,46 @@ export function clubRoutes(deps: ClubRouteDeps) {
     const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
     const view = await agreementForToken(deps.db, body?.token, at, { isProduction: deps.isProduction ?? true });
     return view ? c.json(view) : c.json({ ...INVALID_LINK, message: 'This agreement link isn’t valid. Use the link in the latest agreement email, or reply to it and we’ll send a new one.' }, 404);
+  });
+
+  // SCRUM-95: the club's private page. A wrong or replaced link gets the invoice page's answer; a club
+  // that is no longer Active gets { active: false } and the page says the link is no longer active.
+  app.post('/page', small, async (c) => {
+    const at = now();
+    const over = await limited(c, at);
+    if (over) return over;
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
+    const view = await clubPageForToken(deps.db, body?.token, { isProduction: deps.isProduction ?? true, canPayByCard: !!deps.payments });
+    return view ? c.json(view) : c.json({ ...INVALID_LINK, message: 'This club link isn’t valid. It may have been replaced: use the link in the latest email, or ask for it again below.' }, 404);
+  });
+
+  // SCRUM-95: "Email me my club link". Whether the address belongs to a club must never show.
+  const linkIp: Limit = { bucket: 'club-link-ip', max: deps.linkRequests?.perIpHour ?? 5, windowMs: HOUR };
+  const linkEmail: Limit = { bucket: 'club-link-email', max: deps.linkRequests?.perEmailDay ?? 3, windowMs: 24 * HOUR };
+  app.post('/link', small, async (c) => {
+    const at = now();
+    const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+    const email = typeof body?.email === 'string' ? body.email.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return c.json({ errors: { email: 'Enter a valid email address.' } }, 400);
+    const ipKey = hashKey(deps.keys.pepper, await clientIp(peer(c), c.req.header('x-forwarded-for'), deps.trusted));
+    const emailKey = hashKey(deps.keys.pepper, email.toLowerCase().replace(/\+.*@/, '@'));
+    for (const [lim, key] of [[linkIp, ipKey], [linkEmail, emailKey]] as const) {
+      const r = await checkLimit(deps.db, lim, key, at);
+      if (!r.ok) {
+        log('rate_limited', { bucket: lim.bucket, key: key.slice(0, 12) });
+        c.header('Retry-After', String(r.retryAfterSeconds));
+        return c.json({ error: 'rate_limited', message: RATE_MESSAGE, retryAfter: r.retryAfterSeconds }, 429);
+      }
+    }
+    await recordEvent(deps.db, linkIp.bucket, ipKey, at);
+    await recordEvent(deps.db, linkEmail.bucket, emailKey, at);
+    try {
+      const outcome = await requestClubLink(deps.db, email, at);
+      log('club_link_requested', { clubs: outcome.clubs });
+    } catch (err) {
+      logError('club_link_request_failed', err);
+    }
+    return c.json({ message: 'If that address belongs to one of our clubs, we’ve emailed the club’s link to its contacts.' }, 202);
   });
 
   app.post('/pay', small, async (c) => {

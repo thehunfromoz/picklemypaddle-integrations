@@ -34,6 +34,7 @@ export const TEMPLATES = [
   'club_lead_ack',
   'alert_club_lead',
   'club_agreement',
+  'club_link',
 ] as const;
 export type TemplateName = (typeof TEMPLATES)[number];
 
@@ -118,6 +119,8 @@ export interface TemplateContext {
     /** How many came back unchanged (not re-gritted, not charged). */
     unchanged: number;
   };
+  /** SCRUM-95: the club's private page, and why this email went (sent or replaced from admin, asked for, or the welcome on accepting). */
+  clubLink?: { url: string; reason: 'sent' | 'replaced' | 'requested' | 'welcome' };
   /** SCRUM-93 alert: the club was already on file, so this is a second enquiry. */
   duplicate?: boolean;
   /** SCRUM-85: a club invoice, from its frozen snapshot, and its private page (view, print, pay by card). */
@@ -240,6 +243,7 @@ const tournament = (n: number) =>
 const TEST_BANNER = 'TEST ORDER: this email comes from the PickleMyPaddle staging site. Nothing is charged or posted.';
 const AGREEMENT_TEST_BANNER = 'TEST AGREEMENT: this email comes from the PickleMyPaddle staging site. It is not a real agreement, and nothing needs replying to.';
 const ENQUIRY_TEST_BANNER = 'TEST ENQUIRY: this email comes from the PickleMyPaddle staging site. No real club has made an enquiry.';
+const CLUB_LINK_TEST_BANNER = 'TEST CLUB LINK: this email comes from the PickleMyPaddle staging site. It isn’t a real club’s page, and nothing is owed or charged.';
 const CLUB_TEST_BANNER = 'TEST INVOICE: this email comes from the PickleMyPaddle staging site. Nothing is owed or charged.';
 
 function need<K extends keyof TemplateContext>(ctx: TemplateContext, key: K, template: TemplateName): NonNullable<TemplateContext[K]> {
@@ -251,6 +255,7 @@ function need<K extends keyof TemplateContext>(ctx: TemplateContext, key: K, tem
 function footer(ctx: TemplateContext, forCustomer: boolean): Block[] {
   const lines = ['PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.', ctx.siteUrl];
   if (forCustomer && ctx.agreement) lines.push('Questions? Just reply to this email.', `You’re getting this as the contact for ${ctx.club?.name ?? 'your club'}.`);
+  else if (forCustomer && ctx.clubLink) lines.push('Questions? Just reply to this email.', `You’re getting this as a contact for ${ctx.club?.name ?? 'your club'}.`);
   else if (forCustomer && ctx.enquiry) lines.push('Questions? Just reply to this email.', 'You’re getting this because you filled in the “Talk to us about your club” form on our Clubs page.');
   else if (forCustomer && ctx.club) lines.push('Questions? Just reply to this email.', `You’re getting this as the billing contact for ${ctx.club.name}.`);
   else if (forCustomer) lines.push('Questions? Just reply to this email.', 'You’re getting this because an order was placed with this email address.');
@@ -491,6 +496,30 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       };
     }
 
+    case 'club_link': {
+      // SCRUM-95: the club's private page. Sent from admin, asked for again, or with the welcome on accepting.
+      const club = need(ctx, 'club', name);
+      const link = need(ctx, 'clubLink', name);
+      const intro: Record<typeof link.reason, string> = {
+        welcome: `Thanks for accepting our club agreement: ${club.name} is all set up with us.`,
+        sent: `Here is the private page for ${club.name}.`,
+        replaced: `Here is a new link to the private page for ${club.name}. It replaces the earlier one, which no longer works.`,
+        requested: `You (or someone using your email address) asked for the link to ${club.name}’s page. If that wasn’t you, you can ignore this email: nothing has changed.`,
+      };
+      return {
+        customer: true,
+        subject: link.reason === 'welcome' ? `Welcome to PickleMyPaddle: your club page for ${club.name}` : `Your club page for ${club.name}`,
+        blocks: [
+          { p: `Hi ${need(ctx, 'firstName', name)},` },
+          { p: intro[link.reason] },
+          { p: 'The page shows your batches, when to expect each one back, and your invoices, with a way to pay by card. No login is needed: the link is the key.' },
+          { button: { label: 'Open your club page', url: link.url } },
+          { small: 'The link is private to your club: anyone who has it can see your batches and invoices, so please keep it within your committee. Bookmark it; if it’s lost, you can ask for it again on our website’s club page.' },
+          { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
+        ],
+      };
+    }
+
     case 'alert_club_lead': {
       // SCRUM-93: club name and the admin link only; the details are in admin.
       const club = need(ctx, 'club', name);
@@ -672,7 +701,7 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
 export function render(name: TemplateName, ctx: TemplateContext): RenderedEmail {
   const built = build(name, ctx);
   const subject = ctx.test ? `[TEST] ${built.subject}` : built.subject;
-  const blocks: Block[] = [...(ctx.test ? [{ quote: ctx.agreement ? AGREEMENT_TEST_BANNER : ctx.enquiry ? ENQUIRY_TEST_BANNER : ctx.club ? CLUB_TEST_BANNER : TEST_BANNER }] : []), ...built.blocks, ...footer(ctx, built.customer)];
+  const blocks: Block[] = [...(ctx.test ? [{ quote: ctx.agreement ? AGREEMENT_TEST_BANNER : ctx.clubLink ? CLUB_LINK_TEST_BANNER : ctx.enquiry ? ENQUIRY_TEST_BANNER : ctx.club ? CLUB_TEST_BANNER : TEST_BANNER }] : []), ...built.blocks, ...footer(ctx, built.customer)];
   return { subject, text: toText(blocks), html: toHtml(blocks, subject) };
 }
 
@@ -762,6 +791,14 @@ export function sampleContext(name: TemplateName, test: boolean): TemplateContex
             schedule: [['Club name', 'Inner West Pickleball Club'], ['Usual way of paying', 'PayID, card or cash']] as [string, string][],
             url: `${site}/club/agreement#${'T'.repeat(43)}`,
           },
+        }
+      : {}),
+    ...(name === 'club_link'
+      ? {
+          reference: undefined,
+          firstName: 'Jo',
+          club: { name: 'Inner West Pickleball Club' },
+          clubLink: { url: `${site}/club#${'T'.repeat(43)}`, reason: 'sent' as const },
         }
       : {}),
     review: { quote: 'Feels brand new: the spin is back. Quick turnaround too.', firstName: 'Sam', suburb: 'Newtown', permission: true },

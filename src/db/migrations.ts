@@ -735,6 +735,37 @@ export const MIGRATIONS: readonly Migration[] = [
         CHECK (turnaround_days IS NULL OR turnaround_days BETWEEN 1 AND 65);
     `,
   },
+  {
+    version: 24,
+    name: 'club private link',
+    sql: `
+      -- SCRUM-95: one private link per club, /club#<token>. Only the hash is kept. A club can have
+      -- several live tokens (each "send" or "email me my link" makes one, because a hash can't be sent
+      -- again); "Replace" in admin revokes them all.
+      CREATE TABLE club_link_tokens (
+        id         bigserial PRIMARY KEY,
+        club_id    uuid NOT NULL REFERENCES clubs (id) ON DELETE CASCADE,
+        token_hash bytea NOT NULL UNIQUE,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        revoked_at timestamptz
+      );
+      CREATE INDEX club_link_tokens_club_idx ON club_link_tokens (club_id);
+
+      -- Who did what with the link, and when (decided 11 Nov 2026): never the token, never an address.
+      CREATE TABLE club_link_events (
+        id      bigserial PRIMARY KEY,
+        club_id uuid NOT NULL REFERENCES clubs (id) ON DELETE CASCADE,
+        kind    text NOT NULL CHECK (kind IN ('sent', 'replaced', 'requested', 'welcome')),
+        at      timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX club_link_events_club_idx ON club_link_events (club_id, at);
+
+      -- SCRUM-95 (decided 7 Dec 2026): a batch's turnaround in business days, set when it is recorded
+      -- and fixed after. NULL for batches recorded before this: they use the default.
+      ALTER TABLE batches ADD COLUMN IF NOT EXISTS turnaround_days integer
+        CHECK (turnaround_days IS NULL OR turnaround_days BETWEEN 1 AND 65);
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
