@@ -320,7 +320,7 @@ describe('AC9 and AC10: "Email me my club link" counters', () => {
     expect(await ask('again@test.picklemypaddle.com', '203.0.113.30')).toBe(429);
     expect(await today()).toMatchObject({ unmatched: 4, limited: 1 });
     // Only counts: no address or connection in the table.
-    const cols = (await t.db.query<{ c: string }>("SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'club_link_request_counts' ORDER BY 1")).rows.map((r) => r.c);
+    const cols = (await t.db.query<{ c: string }>("SELECT column_name AS c FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'club_link_request_counts' ORDER BY 1")).rows.map((r) => r.c);
     expect(cols).toEqual(['day', 'n', 'outcome']);
     expect((await t.db.query('SELECT * FROM club_link_request_counts')).rows.length).toBeLessThanOrEqual(4);
   });
