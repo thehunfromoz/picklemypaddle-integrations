@@ -67,6 +67,14 @@ describe('AC2: each request is logged with the address as typed', () => {
     expect(rows.map((r) => r.email.length).sort((a, b) => a - b)).toEqual([0, 254]);
   });
 
+  it('a NUL in what was typed still gets the 400 and the 429, not an error', async () => {
+    await app();
+    expect(await ask('\u0000')).toBe(400);
+    for (let i = 0; i < 3; i++) await ask('a\u0000b@example.com', `203.0.113.${40 + i}`);
+    expect(await ask('a\u0000b@example.com', '203.0.113.50')).toBe(429);
+    expect((await logged()).map((r) => r.email)).toContain('a\uFFFDb@example.com');
+  });
+
   it('stores no IP address or connection detail', async () => {
     await app();
     const cols = (await t.db.query<{ c: string }>("SELECT column_name AS c FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'club_link_requests' ORDER BY 1")).rows.map((r) => r.c);
@@ -136,10 +144,10 @@ describe('AC1, AC2, AC5: the admin pages', () => {
     expect(html).toMatch(/Not a valid address<\/td><td>—<\/td>/);
   });
 
-  it('answers a day that is not a calendar date with 404, and an empty day plainly', async () => {
+  it('answers a day outside the last 14, or not a date, with 404, and an empty day plainly', async () => {
     await app();
     const a = await makeAdmin(t);
-    for (const bad of ['2026-02-30', 'yesterday', '2026-12-7', "2026-12-07'"]) expect((await a.get(`/admin/link-requests/${encodeURIComponent(bad)}`)).status).toBe(404);
+    for (const bad of ['2026-02-30', '2026-13-01', '2026-00-10', '0000-01-01', '2026-11-24', '2026-12-09', 'yesterday', '2026-12-7', "2026-12-07'"]) expect((await a.get(`/admin/link-requests/${encodeURIComponent(bad)}`)).status).toBe(404);
     expect(await (await a.get('/admin/link-requests/2026-12-01')).text()).toContain('No requests are logged for this day.');
   });
 

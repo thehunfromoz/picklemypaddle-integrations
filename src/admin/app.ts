@@ -49,7 +49,7 @@ import { documentListPage, documentPage, documentsSection } from './document-pag
 import { html } from './html.js';
 import { CODE_STATES, codePrefixes, createCodes, DiscountCodeError, findCode, listCodes, setCodeActive, setCodeNote, usesOf, type CodeState } from '../orders/discounts.js';
 import type { DiscountKind } from '../orders/rules.js';
-import { ISO_DATE_RE, parseTurnaround, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
+import { parseTurnaround, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { addNote, listBatchesForOrders, listOrders, loadOrder, MAX_NOTE, outboxRow, photoPath } from './data.js';
 import { adminGuard, type AdminIdentity } from './guard.js';
 import { parseListQuery } from './order-list.js';
@@ -532,12 +532,13 @@ export function createAdminApp(deps: AdminDeps) {
     live: liveAgreement(deps.isProduction),
     linkRequests: await linkRequestCounts(deps.db, now()),
   });
-  // SCRUM-114: one day's logged "Email me my club link" requests (a valid calendar date, or 404).
+  // SCRUM-114: one day's logged "Email me my club link" requests: only the days the Clubs page shows
+  // (nothing older is kept); anything else, including a date that isn't one, is a 404.
   app.get('/admin/link-requests/:day', async (c) => {
     const day = c.req.param('day');
-    if (!ISO_DATE_RE.test(day) || !new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)) return c.html(notFoundPage(ctx(c), 'There is no such day.'), 404);
     const counted = (await linkRequestCounts(deps.db, now())).find((d) => d.day === day);
-    const total = counted ? counted.emailed + counted.unmatched + counted.limited + counted.invalid : 0;
+    if (!counted) return c.html(notFoundPage(ctx(c), 'There is no such day in the last 14 days.'), 404);
+    const total = counted.emailed + counted.unmatched + counted.limited + counted.invalid;
     return c.html(linkRequestDayPage(ctx(c), day, await linkRequestLog(deps.db, day), total));
   });
   app.get('/admin/clubs', async (c) => {

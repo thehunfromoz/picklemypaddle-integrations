@@ -121,8 +121,9 @@ export async function recordLinkRequest(
 ): Promise<void> {
   const day = sydneyDate(r.at);
   await countLinkRequest(q, r.outcome, r.at);
+  // Postgres text can't hold NUL: it is shown as the replacement character instead.
   await q.query(`INSERT INTO club_link_requests (at, day, email, outcome, clubs) VALUES ($1, $2::date, $3, $4, $5)`, [
-    r.at, day, r.email.slice(0, MAX_LOGGED_EMAIL), r.outcome, r.clubs && r.clubs.length > 0 ? r.clubs.join(', ') : null,
+    r.at, day, r.email.replace(/\u0000/g, '\uFFFD').slice(0, MAX_LOGGED_EMAIL), r.outcome, r.clubs && r.clubs.length > 0 ? r.clubs.join(', ') : null,
   ]);
   await q.query(
     `DELETE FROM club_link_requests WHERE day = $1::date AND id NOT IN
