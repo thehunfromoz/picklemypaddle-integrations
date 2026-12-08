@@ -22,6 +22,8 @@ import { ALERT_TO, CLUB_REPLY_TO, SendError, type EmailSender } from './sender.j
 import type { DocumentSnapshot } from '../documents/documents.js';
 import { render, type TemplateContext, type TemplateName } from './templates.js';
 import { versionByNumber } from '../clubs/agreement-versions.js';
+import type { BatchStatus } from '../clubs/model.js';
+import { backInPostBy, TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
 import type { DiscountKind } from '../orders/rules.js';
 
 export interface MailSettings {
@@ -86,7 +88,9 @@ export interface EmailPayload {
   /** Club agreement (SCRUM-94): the club_agreements row this email sends. */
   agreementId?: string;
   /** SCRUM-95: the club's private link, and why it is being sent. A fresh token is made when it goes. */
-  clubLinkReason?: 'sent' | 'replaced' | 'requested' | 'welcome';
+  clubLinkReason?: 'sent' | 'replaced' | 'requested' | 'welcome' | 'batch';
+  /** SCRUM-111: with clubLinkReason 'batch', the batch just picked up or received (batches.id). */
+  batchId?: string;
 }
 
 // ── Allow-list ────────────────────────────────────────────────────────────────
@@ -179,6 +183,7 @@ export async function enqueueClubLinkEmails(
   clubId: string,
   now: Date,
   reason: NonNullable<EmailPayload['clubLinkReason']>,
+  extra: Pick<EmailPayload, 'batchId'> = {},
 ): Promise<number> {
   const { rows } = await q.query<{ id: string }>(
     `INSERT INTO outbox (kind, club_id, template, recipient, payload, next_attempt_at, created_at, updated_at)
@@ -189,7 +194,7 @@ export async function enqueueClubLinkEmails(
        ) r
       WHERE c.id = $1::uuid
      RETURNING id`,
-    [clubId, JSON.stringify({ clubLinkReason: reason } satisfies EmailPayload), now],
+    [clubId, JSON.stringify({ clubLinkReason: reason, ...extra } satisfies EmailPayload), now],
   );
   return rows.length;
 }
@@ -539,6 +544,27 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     tokenId = made;
     clubLink = { url: `${settings.siteUrl}/club#${token}`, reason: payload.clubLinkReason };
   }
+  // SCRUM-111: the email for a batch just picked up or received, the club's record that we have the paddles.
+  let batchReceived: TemplateContext['batchReceived'];
+  if (payload.batchId) {
+    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null }>(
+      `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on
+         FROM batches WHERE id = $1 AND club_id = $2`,
+      [payload.batchId, row.club_id],
+    );
+    const b = bs[0];
+    if (!b) {
+      if (tokenId) await db.query('DELETE FROM club_link_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
+      await settle(db, row.id, { state: 'failed', error: 'batch_missing' }, now);
+      return 'failed';
+    }
+    const turnaroundDays = b.turnaround_days === null ? TURNAROUND_BUSINESS_DAYS : Number(b.turnaround_days);
+    batchReceived = {
+      reference: b.reference, method: b.method, paddles: Number(b.paddle_count), on: b.collected_on, turnaroundDays,
+      // As the club page works it out (clubs.ts expectedBackBy): none once back or cancelled.
+      expectedBackBy: b.returned_on || b.status === 'returned' || b.status === 'cancelled' ? null : backInPostBy(b.collected_on, turnaroundDays),
+    };
+  }
   // The billing contact is greeted by their name; anyone else (the enquiry's contact) by theirs.
   const isBilling = !!club.billing_email && row.recipient?.toLowerCase() === club.billing_email.toLowerCase();
   const ctx: TemplateContext = {
@@ -549,6 +575,7 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     enquiry: !agreement && !clubLink,
     agreement,
     clubLink,
+    batchReceived,
     duplicate: payload.duplicate,
     adminUrl: settings.adminUrl ? `${settings.adminUrl}/admin/clubs/${row.club_id}` : null,
   };

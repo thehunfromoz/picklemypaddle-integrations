@@ -15,9 +15,9 @@ import type { Db, Queryable } from '../db/db.js';
 import { enqueueClubLinkEmails } from '../email/outbox.js';
 import { hashToken, TOKEN_RE } from '../orders/model.js';
 import { BATCH_STATUS_LABELS, ClubError, expectedBackBy, type BatchMethod, type BatchStatus } from './clubs.js';
-import { TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
+import { sydneyDate, TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
 
-export const LINK_EVENT_KINDS = ['sent', 'replaced', 'requested', 'welcome'] as const;
+export const LINK_EVENT_KINDS = ['sent', 'replaced', 'requested', 'welcome', 'batch'] as const;
 export type ClubLinkEventKind = (typeof LINK_EVENT_KINDS)[number];
 export interface ClubLinkEvent {
   kind: ClubLinkEventKind;
@@ -28,6 +28,7 @@ export const LINK_EVENT_LABELS: Record<ClubLinkEventKind, string> = {
   replaced: 'Link replaced from admin (earlier links stopped)',
   requested: 'Link asked for from the club page (“Email me my club link”)',
   welcome: 'Link sent with the welcome, when the “I agree” was recorded',
+  batch: 'Link sent with the email for a batch picked up or received',
 };
 
 export async function logLinkEvent(q: Queryable, clubId: string, kind: ClubLinkEventKind, at: Date): Promise<void> {
@@ -80,7 +81,59 @@ export async function requestClubLink(db: Db, email: string, now: Date): Promise
       if ((await enqueueClubLinkEmails(q, c.id, now, 'requested')) > 0) await logLinkEvent(q, c.id, 'requested', now);
     });
   }
+  await countLinkRequest(db, rows.length > 0 ? 'emailed' : 'unmatched', now);
   return { clubs: rows.length };
+}
+
+// ── "Email me my club link" counters (SCRUM-111) ─────────────────────────────
+
+/** What became of one "Email me my club link" request. Counted per Sydney day; nothing else is kept. */
+export const LINK_REQUEST_OUTCOMES = ['emailed', 'unmatched', 'limited', 'invalid'] as const;
+export type LinkRequestOutcome = (typeof LINK_REQUEST_OUTCOMES)[number];
+export const LINK_REQUEST_OUTCOME_LABELS: Record<LinkRequestOutcome, string> = {
+  emailed: 'Emailed a club',
+  unmatched: 'No club matched',
+  limited: 'Refused by the limit',
+  invalid: 'Not a valid address',
+};
+/** How many days the Clubs page shows, and how long the counters are kept. */
+export const LINK_REQUEST_DAYS = 14;
+
+export async function countLinkRequest(q: Queryable, outcome: LinkRequestOutcome, at: Date): Promise<void> {
+  await q.query(
+    `INSERT INTO club_link_request_counts (day, outcome, n) VALUES ($1::date, $2, 1)
+     ON CONFLICT (day, outcome) DO UPDATE SET n = club_link_request_counts.n + 1`,
+    [sydneyDate(at), outcome],
+  );
+}
+
+export type LinkRequestDay = { day: string } & Record<LinkRequestOutcome, number>;
+
+/** The last LINK_REQUEST_DAYS days, today first, every day listed (zeros included). */
+export async function linkRequestCounts(q: Queryable, now: Date): Promise<LinkRequestDay[]> {
+  const days: string[] = [];
+  const [y, m, d] = sydneyDate(now).split('-').map(Number) as [number, number, number];
+  for (let i = 0; i < LINK_REQUEST_DAYS; i++) days.push(new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10));
+  const { rows } = await q.query<{ day: string; outcome: LinkRequestOutcome; n: number }>(
+    'SELECT day::text AS day, outcome, n FROM club_link_request_counts WHERE day >= $1::date',
+    [days[days.length - 1]],
+  );
+  return days.map((day) => {
+    const row = { day, emailed: 0, unmatched: 0, limited: 0, invalid: 0 };
+    for (const r of rows) if (r.day === day) row[r.outcome] = Number(r.n);
+    return row;
+  });
+}
+
+/** Nightly: drops counters older than the days the Clubs page shows. */
+export async function pruneLinkRequestCounts(q: Queryable, now: Date): Promise<number> {
+  const [y, m, d] = sydneyDate(now).split('-').map(Number) as [number, number, number];
+  const oldest = new Date(Date.UTC(y, m - 1, d - (LINK_REQUEST_DAYS - 1))).toISOString().slice(0, 10);
+  const { rows } = await q.query<{ n: number | string }>(
+    'WITH gone AS (DELETE FROM club_link_request_counts WHERE day < $1::date RETURNING 1) SELECT count(*) AS n FROM gone',
+    [oldest],
+  );
+  return Number(rows[0]?.n ?? 0);
 }
 
 const inFlight = new Set<Promise<unknown>>();

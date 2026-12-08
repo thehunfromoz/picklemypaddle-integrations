@@ -314,10 +314,12 @@ Attila works orders here; HubSpot only mirrors it. The admin is **never on the p
   (403 otherwise; 503 while the list is empty). Tagged devices have no login, so they can't get in.
 - **Forgery and caching:** every form carries a CSRF token (an HMAC of the login under a key kept
   in the database), POSTs must be same-origin (`Sec-Fetch-Site`, or `Origin` matching `Host`), and
-  every response is `no-store`, `X-Frame-Options: DENY`, with a CSP that allows no scripts at all
-  and `frame-ancestors 'none'`.
+  every response is `no-store`, `X-Frame-Options: DENY`, with a CSP that allows scripts only from the
+  admin itself (`script-src 'self'`, never inline) and `frame-ancestors 'none'`. The one script,
+  `/admin/admin.js` (`src/admin/script.ts`), drives the Clubs list's "All clubs" box (SCRUM-111);
+  everything else works without it.
 
-Pages (plain HTML forms, no JavaScript, made for a phone):
+Pages (plain HTML forms, made for a phone; the links are in a ☰ menu, a `<details>` element):
 
 | Path | What |
 | --- | --- |
@@ -614,6 +616,29 @@ members' details, so only the club's name and billing details are held here.
   on the admin's "Record a batch received" form and fixed after (as for orders, SCRUM-105). Expected back
   by = the day it came into our hands + that many NSW business days. Batches recorded before it use the default.
 - Not yet: tags (SCRUM-97) and upcoming pickups (SCRUM-96).
+
+## Club admin follow-ups (SCRUM-111, decided 8 Dec 2026)
+
+- **Agreements on the Clubs list:** each club shows the version it last accepted and the date recorded,
+  and a newer version sent with no reply yet ("0.5 sent 8 Dec 2026, no reply yet"). No time limit is
+  coded: Attila decides when a club that hasn't replied is made Inactive.
+- **Send latest agreement** (`POST /admin/agreements/send`, repeated `club` fields): a tick box for each
+  Active or Agreement sent club that hasn't accepted the live version, and an "All clubs" box; all start
+  unticked on every load. Each ticked club is sent in its own transaction through `sendAgreement`, so its
+  status doesn't change (an Active club stays Active). Skipped clubs are listed with the reason. The
+  result comes back by redirect (counts, club ids and fixed reason codes in the query), so a reload
+  never sends again.
+- **Pickup email:** recording a batch queues a `club_link` email with reason `batch` to the club's
+  contacts: the batch reference, paddles, picked up (or received by post) date, expected back by, and
+  the club link. It is the club's record that we have the paddles. Being a link email, a Replace calls it
+  off like any other, and it is logged in `club_link_events` (kind `batch`).
+- **Paid invoices:** once an invoice is paid in full, `shownNotes` leaves out the "Payment is due…",
+  "How to pay…" and "Payment is in full…" notes and shows "Thank you for your business." (admin and the
+  site's copy in `src/lib/document.ts`). The stored snapshot is never changed.
+- **"Email me my club link" counters:** `club_link_request_counts` holds one number per Sydney day and
+  outcome (emailed a club, no club matched, refused by the limit, not a valid address): never an address
+  or a connection, so a flood adds to a number, not rows. The Clubs page shows the last 14 days; the
+  daily job drops older ones.
 
 ## Database (SCRUM-64)
 

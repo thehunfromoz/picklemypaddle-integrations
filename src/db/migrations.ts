@@ -766,6 +766,25 @@ export const MIGRATIONS: readonly Migration[] = [
         CHECK (turnaround_days IS NULL OR turnaround_days BETWEEN 1 AND 65);
     `,
   },
+  {
+    version: 25,
+    name: 'club pickup email and link request counters',
+    sql: `
+      -- SCRUM-111: the email sent when a batch is recorded carries the club link, so it is logged too.
+      ALTER TABLE club_link_events DROP CONSTRAINT club_link_events_kind_check;
+      ALTER TABLE club_link_events ADD CONSTRAINT club_link_events_kind_check
+        CHECK (kind IN ('sent', 'replaced', 'requested', 'welcome', 'batch'));
+
+      -- SCRUM-111 (decided 8 Dec 2026): "Email me my club link" requests, counted per Sydney day and
+      -- outcome. Never an address or a connection: at most four rows a day, however many requests come.
+      CREATE TABLE club_link_request_counts (
+        day     date NOT NULL,
+        outcome text NOT NULL CHECK (outcome IN ('emailed', 'unmatched', 'limited', 'invalid')),
+        n       integer NOT NULL CHECK (n >= 0),
+        PRIMARY KEY (day, outcome)
+      );
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -104,6 +104,91 @@ export async function agreementsOfClub(q: Queryable, clubId: string, versions: r
   }));
 }
 
+/** SCRUM-111: where a club stands with the agreement, for the Clubs list. */
+export interface AgreementStanding {
+  /** The highest version it has accepted, and the date recorded. */
+  accepted: { version: number; label: string; acceptedOn: string } | null;
+  /** A newer version sent and not accepted yet (the newest such), and when it was sent. */
+  awaiting: { version: number; label: string; sentAt: Date } | null;
+}
+
+/** Every club's agreement standing, by club id. Clubs never sent an agreement are absent. */
+export async function agreementStandings(q: Queryable, versions: readonly AgreementVersion[] = AGREEMENT_VERSIONS): Promise<Map<string, AgreementStanding>> {
+  const { rows } = await q.query<{ club_id: string; version: number; sent_at: Date; accepted_on: string | null }>(
+    'SELECT club_id::text AS club_id, version, sent_at, accepted_on::text AS accepted_on FROM club_agreements ORDER BY version DESC',
+  );
+  const out = new Map<string, AgreementStanding>();
+  for (const r of rows) {
+    const st = out.get(r.club_id) ?? { accepted: null, awaiting: null };
+    const version = Number(r.version);
+    if (r.accepted_on) {
+      st.accepted ??= { version, label: labelOf(version, versions), acceptedOn: r.accepted_on };
+    } else if (!st.accepted && !st.awaiting) {
+      // Rows come newest version first: an unaccepted one counts only if nothing newer was accepted.
+      st.awaiting = { version, label: labelOf(version, versions), sentAt: new Date(r.sent_at) };
+    }
+    out.set(r.club_id, st);
+  }
+  return out;
+}
+
+/** Which clubs the Clubs list offers for "Send latest agreement" (decided 8 Dec 2026). */
+export const BULK_AGREEMENT_STATUSES: readonly string[] = ['active', 'agreement_sent'];
+
+export interface BulkAgreementResult {
+  label: string;
+  sent: { id: string; name: string }[];
+  skipped: { id: string; name: string; why: BulkSkip }[];
+}
+
+/** Why a ticked club wasn't sent the agreement. */
+export const BULK_SKIP_REASONS = {
+  status: 'not Active or Agreement sent',
+  already_accepted: 'already accepted it',
+  no_contact: 'no contact email',
+  other: 'couldn’t be sent: open the club to see why',
+} as const;
+export type BulkSkip = keyof typeof BULK_SKIP_REASONS;
+
+/**
+ * SCRUM-111: sends the live agreement to each ticked club, one at a time (each in its own
+ * transaction, so one failure never stops the rest). A club's status doesn't change: an Active club
+ * stays Active while it considers the new version. Clubs that aren't Active or Agreement sent, or
+ * that have already accepted it, are skipped with the reason.
+ */
+export async function sendAgreementToClubs(
+  db: Db,
+  args: { clubIds: readonly string[]; isProduction: boolean; now: Date; versions?: readonly AgreementVersion[] },
+): Promise<BulkAgreementResult> {
+  const versions = args.versions ?? AGREEMENT_VERSIONS;
+  const live = liveAgreement(args.isProduction, versions);
+  if (!live) throw new ClubError('no_live_agreement', 'There’s no approved club agreement to send yet.');
+  const ids = [...new Set(args.clubIds)].filter((id) => UUID_RE.test(id));
+  if (ids.length === 0) throw new ClubError('none_ticked', 'Tick at least one club to send the agreement to.');
+  const { rows } = await db.query<{ id: string; name: string; status: string }>(
+    'SELECT id::text AS id, name, status FROM clubs WHERE id = ANY($1::uuid[]) ORDER BY lower(name)',
+    [ids],
+  );
+  const result: BulkAgreementResult = { label: live.label, sent: [], skipped: [] };
+  for (const c of rows) {
+    if (!BULK_AGREEMENT_STATUSES.includes(c.status)) {
+      result.skipped.push({ id: c.id, name: c.name, why: 'status' });
+      continue;
+    }
+    try {
+      await sendAgreement(db, { clubId: c.id, isProduction: args.isProduction, now: args.now, versions });
+      result.sent.push({ id: c.id, name: c.name });
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      const why: BulkSkip = err.code === 'already_accepted' || err.code === 'no_contact' ? err.code : err.code === 'bad_status' ? 'status' : 'other';
+      result.skipped.push({ id: c.id, name: c.name, why });
+    }
+  }
+  return result;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** The highest version this club has accepted, or null. */
 export async function acceptedVersion(q: Queryable, clubId: string): Promise<number | null> {
   const { rows } = await q.query<{ v: number | null }>('SELECT max(version) AS v FROM club_agreements WHERE club_id = $1::uuid AND accepted_on IS NOT NULL', [clubId]);

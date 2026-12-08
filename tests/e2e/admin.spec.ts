@@ -20,6 +20,7 @@ async function moveTo(page: Page, label: string, fill?: (page: Page) => Promise<
 test('walks an order from Submitted to Completed', async ({ page, request }) => {
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/admin\/orders$/);
+  await summary(page, '☰ Menu').click(); // SCRUM-111: who is signed in shows in the ☰ menu
   await expect(page.getByText('Signed in through Tailscale as E2E Admin')).toBeVisible();
 
   await page.goto('/admin/orders?status=submitted');
@@ -107,6 +108,7 @@ test('refuses a rejection without a reason, in the browser and on the server', a
 // SCRUM-63 (one form, decided 3 Nov 2026): a shared code, then a batch of one-per-person codes.
 test('creates a shared code and a batch of one-per-person codes, then filters the list', async ({ page }) => {
   await page.goto('/admin/orders');
+  await summary(page, '☰ Menu').click(); // SCRUM-111: the admin's links are in the ☰ menu
   await page.getByRole('link', { name: 'Discount codes' }).click();
   await expect(page.locator('h1')).toHaveText('Discount codes');
   const run = Date.now().toString(36).toUpperCase().slice(-6);
@@ -266,4 +268,51 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await expect(page.getByText('Link sent with the welcome, when the “I agree” was recorded')).toBeVisible();
   await page.getByRole('button', { name: 'Replace club link' }).click();
   await expect(page.getByRole('status')).toContainText('every earlier club link has stopped working');
+});
+
+// SCRUM-111: the ☰ menu, and the Clubs list's "All clubs" box and "Send latest agreement".
+test('the ☰ menu opens to every section; "All clubs" ticks and clears the clubs; only ticked clubs are sent the agreement', async ({ page }, testInfo) => {
+  await page.goto('/admin/orders');
+  const menu = page.locator('header.bar details.menu');
+  await expect(menu.getByRole('link', { name: 'Clubs' })).toBeHidden();
+  await summary(page, '☰ Menu').click();
+  for (const label of ['Orders', 'Open batches', 'Clubs', 'Discount codes', 'Documents', 'Retention']) {
+    await expect(menu.getByRole('link', { name: label, exact: true })).toBeVisible();
+  }
+  await menu.getByRole('link', { name: 'Clubs', exact: true }).click();
+  await expect(page.locator('h1')).toHaveText('Clubs');
+
+  // A fresh Active club of this run, so there is something to tick.
+  const name = `E2E Bulk ${testInfo.project.name} ${Date.now()}`;
+  await summary(page, 'Add a club').click();
+  await page.getByLabel('Club name').fill(name);
+  await page.getByLabel('Billing contact’s name').fill('Jo Treasurer');
+  await page.getByLabel('Billing email (invoices go here)').fill('jo@test.picklemypaddle.com');
+  await page.getByLabel('Billing address').fill('1 Court St\nNewtown NSW 2042');
+  await page.getByRole('button', { name: 'Add club' }).click();
+  await page.goto('/admin/clubs');
+
+  const all = page.getByTestId('all-clubs');
+  const boxes = page.getByTestId('club-tick');
+  const mine = page.getByRole('checkbox', { name: `Send the agreement to ${name}` });
+  await expect(all).not.toBeChecked();
+  expect(await boxes.evaluateAll((els) => els.filter((e) => (e as HTMLInputElement).checked).length)).toBe(0);
+  await all.check();
+  expect(await boxes.evaluateAll((els) => els.every((e) => (e as HTMLInputElement).checked))).toBe(true);
+  await mine.uncheck();
+  await expect(all).not.toBeChecked();
+  expect(await all.evaluate((e) => (e as HTMLInputElement).indeterminate)).toBe((await boxes.count()) > 1);
+  // A fresh load starts with nothing ticked.
+  await page.reload();
+  await expect(all).not.toBeChecked();
+  expect(await boxes.evaluateAll((els) => els.filter((e) => (e as HTMLInputElement).checked).length)).toBe(0);
+
+  await mine.check();
+  await page.getByTestId('send-agreements').click();
+  await expect(page.getByRole('status')).toContainText('is queued to 1 club');
+  // It stays Active, and now shows the version sent with no reply yet.
+  const row = page.locator('tr', { has: page.getByRole('link', { name }) });
+  await expect(row).toContainText('Active');
+  await expect(row).toContainText('no reply yet');
+  await expect(row.getByTestId('club-tick')).toBeVisible(); // not accepted yet, so it can be sent again
 });

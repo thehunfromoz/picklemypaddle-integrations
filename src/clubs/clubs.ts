@@ -17,7 +17,8 @@ import { randomInt } from 'node:crypto';
 import type { Db, Queryable } from '../db/db.js';
 import { DocumentError, issueClubInvoice, type Seller } from '../documents/documents.js';
 import { quotePostage } from '../pricing/postage.js';
-import { enqueueBatchEmail, isAllowed } from '../email/outbox.js';
+import { enqueueBatchEmail, enqueueClubLinkEmails, isAllowed } from '../email/outbox.js';
+import { logLinkEvent } from './link.js';
 import { backInPostBy, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { isValidAbn } from '../pricing/terms.js';
@@ -433,12 +434,16 @@ export async function createBatch(
     try {
       const reference = newBatchReference();
       await db.tx(async (q) => {
-        await q.query(
+        const { rows: made } = await q.query<{ id: string }>(
           `INSERT INTO batches (reference, club_id, status, status_changed_at, collected_on, paddle_count, notes, method, inbound_tracking, turnaround_days, created_at, updated_at)
-           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $3, $3)`,
+           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $3, $3) RETURNING id`,
           [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null, turnaround],
         );
         await enqueueClubCrmSync(q, club.id, args.now);
+        // SCRUM-111: the club's contacts are told we have the paddles, with the club link (their receipt).
+        if ((await enqueueClubLinkEmails(q, club.id, args.now, 'batch', { batchId: String(made[0]!.id) })) > 0) {
+          await logLinkEvent(q, club.id, 'batch', args.now);
+        }
       });
       return (await findBatch(db, reference))!;
     } catch (err) {

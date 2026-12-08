@@ -23,6 +23,16 @@ export interface PageContext {
   paymentsConfigured?: boolean;
 }
 
+/** SCRUM-111: the admin's menu, behind ☰ (a details element: no script needed). */
+export const ADMIN_MENU: readonly (readonly [string, string])[] = [
+  ['/admin/orders', 'Orders'],
+  ['/admin/batches', 'Open batches'],
+  ['/admin/clubs', 'Clubs'],
+  ['/admin/codes', 'Discount codes'],
+  ['/admin/documents', 'Documents'],
+  ['/admin/retention', 'Retention'],
+];
+
 export function layout(ctx: PageContext, title: string, body: Html): string {
   return html`<!doctype html>
 <html lang="en-AU">
@@ -32,15 +42,18 @@ export function layout(ctx: PageContext, title: string, body: Html): string {
 <meta name="robots" content="noindex, nofollow">
 <title>${title} · PickleMyPaddle admin</title>
 <link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" defer></script>
 </head>
 <body>
 <header class="bar">
-  <a href="/admin/orders">PickleMyPaddle orders${ctx.isProduction ? '' : ' (TEST)'}</a>
-  <a href="/admin/clubs">Clubs</a>
-  <a href="/admin/codes">Discount codes</a>
-  <a href="/admin/documents">Documents</a>
-  <a href="/admin/retention">Retention</a>
-  <span class="who">Signed in through Tailscale as ${ctx.admin.name ?? ctx.admin.login}</span>
+  <a class="home" href="/admin/orders">PickleMyPaddle admin${ctx.isProduction ? '' : ' (TEST)'}</a>
+  <details class="menu">
+    <summary>☰ Menu</summary>
+    <nav aria-label="Admin">
+      <ul>${ADMIN_MENU.map(([href, label]) => html`<li><a href="${href}">${label}</a></li>`)}</ul>
+      <p class="who">Signed in through Tailscale as ${ctx.admin.name ?? ctx.admin.login}</p>
+    </nav>
+  </details>
 </header>
 <main>
 ${body}
@@ -117,7 +130,7 @@ ${
 // ── Order detail ──────────────────────────────────────────────────────────────
 
 export interface Flash {
-  kind: 'error' | 'done';
+  kind: 'error' | 'done' | 'warn';
   text: string;
 }
 

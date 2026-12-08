@@ -12,9 +12,19 @@ export const ADMIN_CSS = `
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--blue); }
-header.bar { background: var(--ink); color: #fff; padding: .6rem 1rem; display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: baseline; justify-content: space-between; }
+header.bar { background: var(--ink); color: #fff; padding: .6rem 1rem; display: flex; gap: 1rem; align-items: center; justify-content: space-between; position: relative; }
 header.bar a { color: #fff; font-weight: 600; text-decoration: none; }
-header.bar .who { font-size: .85rem; opacity: .85; }
+header.bar .menu summary { cursor: pointer; list-style: none; font-weight: 600; padding: .35rem .7rem; border: 1px solid rgba(255,255,255,.5); border-radius: 6px; min-height: 44px; display: flex; align-items: center; }
+header.bar .menu summary::-webkit-details-marker { display: none; }
+header.bar .menu[open] summary { background: rgba(255,255,255,.15); }
+header.bar .menu nav { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--ink); min-width: 15rem; padding: .5rem 0; box-shadow: 0 6px 16px rgba(0,0,0,.25); }
+header.bar .menu ul { list-style: none; margin: 0; padding: 0; }
+header.bar .menu li a { display: block; padding: .7rem 1rem; }
+header.bar .menu li a:hover, header.bar .menu li a:focus { background: rgba(255,255,255,.15); }
+table.clubs td.tick, table.clubs th.tick { width: 1%; white-space: nowrap; }
+table.clubs input[type=checkbox] { width: 1.3rem; height: 1.3rem; margin: 0; vertical-align: middle; }
+label.tick { display: inline-flex; gap: .4rem; align-items: center; font-weight: 600; cursor: pointer; }
+header.bar .who { font-size: .85rem; opacity: .85; margin: .5rem 1rem 0; }
 main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
 h1 { font-size: 1.4rem; margin: .25rem 0 1rem; }
 h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }

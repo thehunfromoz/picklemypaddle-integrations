@@ -18,6 +18,7 @@ import { runPaymentReminders } from './orders/payment-reminder.js';
 import { processCrm, type CrmDeps } from './crm/sync.js';
 import { processOutbox, type OutboxDeps } from './email/outbox.js';
 import { pruneRateLimitEvents } from './orders/abuse.js';
+import { pruneLinkRequestCounts } from './clubs/link.js';
 import type { PhotoStore } from './orders/photos.js';
 import { log, logError } from './log.js';
 import { pollEvents, type PaymentDeps } from './payments/payments.js';
@@ -100,6 +101,11 @@ export function startJobs(
       log('rate_limit_pruned', { rows: await pruneRateLimitEvents(db, now()) });
     } catch (err) {
       logError('job_failed', err, { job: 'rate_limit_prune' });
+    }
+    try {
+      log('club_link_counts_pruned', { rows: await pruneLinkRequestCounts(db, now()) });
+    } catch (err) {
+      logError('job_failed', err, { job: 'club_link_counts_prune' });
     }
     try {
       const run = await runAutoTransitions(db, now(), isProduction, payments);
