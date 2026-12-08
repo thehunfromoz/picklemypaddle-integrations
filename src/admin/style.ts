@@ -31,10 +31,16 @@ h2 { font-size: 1.1rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid var(--
 .filters { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .filters a { display: inline-block; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: #fff; font-size: .9rem; }
 .filters a[aria-current="page"] { background: var(--blue); border-color: var(--blue); color: #fff; }
-ul.orders { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
-ul.orders a { display: grid; grid-template-columns: 1fr auto; gap: .15rem .75rem; padding: .7rem .9rem; background: #fff; border: 1px solid var(--line); border-radius: .5rem; text-decoration: none; color: inherit; }
-ul.orders .ref { font-weight: 700; color: var(--blue); }
-ul.orders .meta { color: var(--muted); font-size: .9rem; grid-column: 1 / -1; }
+/* SCRUM-113: the Orders table, its options and pager. */
+form.list-options { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin: 0 0 1rem; }
+form.list-options fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: .75rem; }
+form.list-options legend { float: left; margin-right: .5rem; font-weight: 600; }
+form.list-options input[type=search] { min-width: 16rem; }
+table.orders th a { color: inherit; text-decoration: none; }
+table.orders .ref { font-weight: 700; }
+nav.pager ul { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: .5rem 0; }
+nav.pager a, nav.pager span { display: inline-block; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .35rem; background: #fff; text-decoration: none; }
+nav.pager span[aria-current] { background: var(--blue); border-color: var(--blue); color: #fff; }
 .badge { display: inline-block; font-size: .75rem; font-weight: 700; letter-spacing: .02em; padding: .05rem .45rem; border-radius: .3rem; background: #eef1f7; vertical-align: middle; }
 .badge.test { background: var(--test-bg); color: var(--test); }
 .badge.overdue { background: var(--bad-bg); color: var(--bad); }

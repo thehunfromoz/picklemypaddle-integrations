@@ -50,8 +50,9 @@ import { html } from './html.js';
 import { CODE_STATES, codePrefixes, createCodes, DiscountCodeError, findCode, listCodes, setCodeActive, setCodeNote, usesOf, type CodeState } from '../orders/discounts.js';
 import type { DiscountKind } from '../orders/rules.js';
 import { parseTurnaround, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
-import { addNote, listOrders, loadOrder, MAX_NOTE, outboxRow, photoPath } from './data.js';
+import { addNote, listBatchesForOrders, listOrders, loadOrder, MAX_NOTE, outboxRow, photoPath } from './data.js';
 import { adminGuard, type AdminIdentity } from './guard.js';
+import { parseListQuery } from './order-list.js';
 import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type Flash, type PageContext } from './pages.js';
 import { ADMIN_CSS } from './style.js';
 import { ADMIN_JS } from './script.js';
@@ -208,7 +209,10 @@ export function createAdminApp(deps: AdminDeps) {
     const filter = parseFilter(c.req.query('status'));
     if (!filter) return c.html(notFoundPage(ctx(c), 'There is no such status.'), 404);
     // SCRUM-83: "Waiting on you" also lists orders with a payment to check, whatever their status.
-    return c.html(listPage(ctx(c), filter, await listOrders(deps.db, filterStatuses(filter), now(), { withPaymentProblems: filter === 'waiting' })));
+    // SCRUM-113: individual orders and club batches in one table (who-filter, sort, paging, search).
+    const orders = await listOrders(deps.db, filterStatuses(filter), now(), { withPaymentProblems: filter === 'waiting' });
+    const batches = await listBatchesForOrders(deps.db, filter, now());
+    return c.html(listPage(ctx(c), filter, parseListQuery((n) => c.req.query(n)), orders, batches));
   });
 
   const showOrder = async (c: Context<Env>, reference: string, flash?: Flash, status: 200 | 400 | 404 | 409 = 200) => {

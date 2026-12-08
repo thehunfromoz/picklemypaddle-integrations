@@ -10,8 +10,14 @@ import { canTransition, EMAIL_ON, TRANSITIONS } from '../orders/transitions.js';
 import { dashboardUrl, problemText, REINSTATABLE } from '../payments/payments.js';
 import { describeDiscount, discountCents } from '../orders/rules.js';
 import { ADMIN_LABELS, WAITING, type ListedOrder, type OrderDetail } from './data.js';
+import { BATCH_STATUS_LABELS } from '../clubs/clubs.js';
+import type { BatchStatus } from '../clubs/model.js';
+import {
+  batchRow, DEFAULT_QUERY, listHref, matchesSearch, MAX_SEARCH, orderRow, PAGE_SIZES, pageOf, sortRows,
+  type ListedBatch, type ListQuery, type ListRow, type SortKey,
+} from './order-list.js';
 import type { AdminIdentity } from './guard.js';
-import { calendarDay, dollars, html, type Html, when } from './html.js';
+import { calendarDay, day, dollars, html, type Html, when } from './html.js';
 
 export interface PageContext {
   admin: AdminIdentity;
@@ -88,43 +94,91 @@ export function parseFilter(value: string | undefined): ListFilter | null {
 
 export const filterStatuses = (f: ListFilter): readonly OrderStatus[] => (f === 'waiting' ? WAITING : f === 'all' ? STATUSES : [f]);
 
-export function listPage(ctx: PageContext, filter: ListFilter, orders: ListedOrder[]): string {
+export function listPage(ctx: PageContext, filter: ListFilter, query: ListQuery, orders: ListedOrder[], batches: ListedBatch[]): string {
+  const keep = { ...query, page: 1 };
   const chip = (value: ListFilter, label: string) =>
-    html`<li><a href="/admin/orders?status=${value}"${filter === value ? html` aria-current="page"` : ''}>${label}</a></li>`;
+    html`<li><a href="${listHref(value, keep)}"${filter === value ? html` aria-current="page"` : ''}>${label}</a></li>`;
   const heading = filter === 'waiting' ? 'Waiting on you' : filter === 'all' ? 'All orders' : ADMIN_LABELS[filter];
+  // The warnings count every order under the status filter, whatever the page, search or who-boxes.
   const overdue = orders.filter((o) => o.overdue).length;
   const late = orders.filter((o) => o.promise?.state === 'late').length;
   const soon = orders.filter((o) => o.promise?.state === 'soon').length;
   const payIssues = orders.filter((o) => o.paymentProblem).length;
+  const labels = { order: (st: OrderStatus) => ADMIN_LABELS[st], batch: (st: BatchStatus) => BATCH_STATUS_LABELS[st] };
+  const matching = [...(query.individuals ? orders.map(orderRow) : []), ...(query.clubs ? batches.map(batchRow) : [])].filter((r) =>
+    matchesSearch(r, query.search),
+  );
+  const shown = pageOf(sortRows(matching, query.sort, query.dir, labels), query.size, query.page);
+  const head = (key: SortKey, label: string) => {
+    const active = query.sort === key;
+    const next = active ? (query.dir === 'asc' ? 'desc' : 'asc') : key === 'created' || key === 'last' ? 'desc' : 'asc';
+    return html`<th scope="col"${active ? html` aria-sort="${query.dir === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${listHref(filter, query, { sort: key, dir: next, page: 1 })}">${label}${
+      active ? (query.dir === 'asc' ? ' ▲' : ' ▼') : ''
+    }</a></th>`;
+  };
+  const pageLink = (n: number, label: string = String(n)) =>
+    n === shown.page ? html`<li><span aria-current="page">${label}</span></li>` : html`<li><a href="${listHref(filter, query, { page: n })}">${label}</a></li>`;
+  const pageNumbers = Array.from({ length: shown.pages }, (_, i) => i + 1).filter((n) => shown.pages <= 9 || n === 1 || n === shown.pages || Math.abs(n - shown.page) <= 2);
   return layout(
     ctx,
     heading,
-    html`<h1>${heading} <span class="small">(${orders.length})</span></h1>
+    html`<h1>${heading} <span class="small">(${matching.length})</span></h1>
 <ul class="filters" aria-label="Filter by status">
-  ${chip('waiting', 'Waiting on you')}${STATUSES.map((s) => chip(s, ADMIN_LABELS[s]))}${chip('all', 'All')}
+  ${chip('waiting', 'Waiting on you')}${STATUSES.map((st) => chip(st, ADMIN_LABELS[st]))}${chip('all', 'All')}
 </ul>
+<form class="list-options" method="get" action="/admin/orders">
+  <input type="hidden" name="status" value="${filter}"><input type="hidden" name="f" value="1">
+  ${query.sort !== DEFAULT_QUERY.sort || query.dir !== DEFAULT_QUERY.dir ? html`<input type="hidden" name="sort" value="${query.sort}"><input type="hidden" name="dir" value="${query.dir}">` : ''}
+  <fieldset><legend>Show</legend>
+    <label><input type="checkbox" name="ind" value="1" data-testid="who-individuals"${query.individuals ? ' checked' : ''}> Individuals</label>
+    <label><input type="checkbox" name="club" value="1" data-testid="who-clubs"${query.clubs ? ' checked' : ''}> Clubs</label>
+  </fieldset>
+  <label>Search <input type="search" name="q" value="${query.search}" maxlength="${MAX_SEARCH}" placeholder="Reference, customer or club" data-testid="order-search"></label>
+  <label>Rows <select name="size" data-testid="page-size">${PAGE_SIZES.map((n) => html`<option value="${n}"${n === query.size ? ' selected' : ''}>${n}</option>`)}</select></label>
+  <button type="submit">Apply</button>
+</form>
 ${overdue > 0 ? html`<p class="flash warn">${plural(overdue, 'order')} past the 1-business-day reply promise.</p>` : ''}
 ${late > 0 ? html`<p class="flash error">${plural(late, 'order')} past the “back in the post by” date.</p>` : ''}
 ${soon > 0 ? html`<p class="flash warn">${plural(soon, 'order')} due back in the post within 2 business days.</p>` : ''}
 ${payIssues > 0 ? html`<p class="flash error">${plural(payIssues, 'payment')} to check: reinstate the order or refund in Stripe.</p>` : ''}
 ${
-  orders.length === 0
+  matching.length === 0
     ? html`<p class="empty">Nothing here.</p>`
-    : html`<ul class="orders">${orders.map(
-        (o) => html`<li><a href="/admin/orders/${o.reference}">
-  <span><span class="ref">${o.reference}</span>${testBadge(o.isTest)}${o.overdue ? html` <span class="badge overdue">Reply overdue</span>` : ''}${promiseBadge(o.promise)}${
-    o.paymentProblem ? html` <span class="badge overdue">${o.paymentProblem === 'late' ? 'Payment after lapse' : 'Check payment'}</span>` : ''
-  }${
-    o.reviewed ? html` <span class="badge sent">Reviewed${o.reviewed.mayQuote ? '' : ' (private)'}</span>` : ''
-  }</span>
-  ${statusBadge(o.status)}
-  <span class="meta">${when(o.createdAt)} · ${plural(o.paddles, 'paddle')} · ${plural(o.daysInStatus, 'day')} in ${ADMIN_LABELS[o.status]}${
-    o.promise ? ` · back in the post by ${shortDay(o.promise.on)}` : ''
-  }${o.lapsesInDays !== null ? ` · lapses ${o.lapsesInDays <= 0 ? 'today' : `in ${plural(o.lapsesInDays, 'day')}`} unless paid` : ''}</span>
-</a></li>`,
-      )}</ul>`
+    : html`<table class="list orders" data-testid="orders-table">
+<thead><tr>${head('type', 'Type')}${head('reference', 'Reference')}${head('name', 'Customer or club')}${head('paddles', 'Paddles')}${head('status', 'Status')}${head('created', 'Created')}${head('last', 'Last action')}<th scope="col">Flags</th></tr></thead>
+<tbody>${shown.rows.map((r) => listRow(r))}</tbody>
+</table>
+<nav class="pager" aria-label="Pages"><p class="small">Page ${shown.page} of ${shown.pages} · ${plural(matching.length, 'row')}</p>
+<ul>${shown.page > 1 ? pageLink(shown.page - 1, 'Previous') : ''}${pageNumbers.map((n) => pageLink(n))}${shown.page < shown.pages ? pageLink(shown.page + 1, 'Next') : ''}</ul></nav>`
 }`,
   );
+}
+
+function listRow(r: ListRow): Html {
+  if (r.type === 'order') {
+    const o = r.order;
+    const flags = html`${o.overdue ? html` <span class="badge overdue">Reply overdue</span>` : ''}${promiseBadge(o.promise)}${
+      o.paymentProblem ? html` <span class="badge overdue">${o.paymentProblem === 'late' ? 'Payment after lapse' : 'Check payment'}</span>` : ''
+    }${o.reviewed ? html` <span class="badge sent">Reviewed${o.reviewed.mayQuote ? '' : ' (private)'}</span>` : ''}${
+      o.promise ? html` <span class="small">back in the post by ${shortDay(o.promise.on)}</span>` : ''
+    }${o.lapsesInDays !== null ? html` <span class="small">lapses ${o.lapsesInDays <= 0 ? 'today' : `in ${plural(o.lapsesInDays, 'day')}`} unless paid</span>` : ''}`;
+    return html`<tr data-testid="order-row">
+  <td>Individual</td>
+  <td><a class="ref" href="/admin/orders/${o.reference}">${o.reference}</a>${testBadge(o.isTest)}</td>
+  <td>${o.name}</td><td>${o.paddles}</td>
+  <td>${statusBadge(o.status)} <span class="small">${plural(o.daysInStatus, 'day')} in ${ADMIN_LABELS[o.status]}</span></td>
+  <td>${day(o.createdAt)}</td><td>${day(o.statusChangedAt)}</td><td>${flags}</td>
+</tr>`;
+  }
+  const b = r.batch;
+  return html`<tr data-testid="batch-row">
+  <td>Club</td>
+  <td><a class="ref" href="/admin/batches/${b.reference}">${b.reference}</a>${testBadge(b.isTest)}</td>
+  <td>${b.clubName}</td><td>${b.paddles}</td>
+  <td><span class="badge">${BATCH_STATUS_LABELS[b.status]}</span></td>
+  <td>${day(b.createdAt)}</td><td>${day(b.statusChangedAt)}</td>
+  <td>${b.invoiceOverdue ? html`<span class="badge overdue">Invoice overdue</span>` : ''}${b.awaitingReturn ? html`<span class="badge due">To take back</span>` : ''}</td>
+</tr>`;
 }
 
 // ── Order detail ──────────────────────────────────────────────────────────────

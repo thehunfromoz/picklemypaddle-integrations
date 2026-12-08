@@ -171,7 +171,7 @@ describe('order list (SCRUM-72 AC1)', () => {
     const page = await (await a.get('/admin/orders')).text();
     expect(page).toContain(one.reference);
     expect(page).not.toContain(two.reference);
-    expect(page).toContain('2 paddles');
+    expect(page).toContain('<td>Test Player</td><td>2</td>');
     expect(page).toContain('3 days in Submitted');
     expect(page).toContain('<span class="badge test">TEST</span>');
 
