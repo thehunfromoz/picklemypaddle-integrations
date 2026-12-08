@@ -136,6 +136,8 @@ export interface TemplateContext {
     totalCents: number;
     /** The club's postage to us, allowed off a posted batch of 6 or more (SCRUM-102), in cents; 0 for none. */
     postageAllowanceCents: number;
+    /** SCRUM-115: return postage the club pays (fewer than 2 re-gritted, no label); 0 or absent for none. */
+    returnPostageCents?: number;
     treatment: TaxTreatment;
     payId: string;
     /** Whether the invoice's page takes card payments (SCRUM-85, second part). */
@@ -408,13 +410,25 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       const amounts: [string, string][] = inv.treatment === 'gst_exclusive' && inv.subtotalCents !== undefined
         ? [['Subtotal (excluding GST)', money(inv.subtotalCents)], ['GST (10%)', money(inv.gstCents)], ['Total', money(inv.totalCents)]]
         : [['Total', money(inv.totalCents)]];
+      const returnPostage = inv.returnPostageCents ?? 0;
+      // SCRUM-115: no paddle re-gritted, and the club pays the return postage: an invoice for that alone.
+      const postageOnly = inv.paddles === 0 && returnPostage > 0;
       return {
         customer: true,
-        subject: `Invoice ${inv.number} for ${club.name}: ${inv.paddles} ${paddleWord(inv.paddles)} re-gritted`,
+        subject: postageOnly
+          ? `Invoice ${inv.number} for ${club.name}: return postage for batch ${batch}`
+          : `Invoice ${inv.number} for ${club.name}: ${inv.paddles} ${paddleWord(inv.paddles)} re-gritted`,
         blocks: [
           { p: `Hi ${need(ctx, 'firstName', name)},` },
-          { p: `Your batch ${batch} is re-gritted: ${inv.paddles} ${paddleWord(inv.paddles)} for ${club.name}. Here’s the invoice. Payment is due before we return the batch (by drop-off or post), so we’ll send the paddles back once it’s paid.` },
-          { kv: [['Invoice', inv.number], ['Batch', batch], ...(inv.postageAllowanceCents > 0 ? [['Postage allowance', `-${money(inv.postageAllowanceCents)}`] as [string, string]] : []), ...amounts, ['Payment', 'Due before your paddles are returned']] },
+          postageOnly
+            ? { p: `We’ve checked your batch ${batch} for ${club.name}: none of its paddles could be re-gritted, so they come back unchanged and aren’t charged. As fewer than 2 paddles were re-gritted and there was no return label in the box, the return postage is yours (agreement 5.3A). Here’s the invoice for it. We’ll post the batch back once it’s paid.` }
+            : { p: `Your batch ${batch} is re-gritted: ${inv.paddles} ${paddleWord(inv.paddles)} for ${club.name}. Here’s the invoice. Payment is due before we return the batch (by drop-off or post), so we’ll send the paddles back once it’s paid.` },
+          { kv: [
+            ['Invoice', inv.number], ['Batch', batch],
+            ...(inv.postageAllowanceCents > 0 ? [['Postage allowance', `-${money(inv.postageAllowanceCents)}`] as [string, string]] : []),
+            ...(returnPostage > 0 ? [['Return postage', money(returnPostage)] as [string, string]] : []),
+            ...amounts, ['Payment', 'Due before your paddles are returned'],
+          ] },
           ...(inv.treatment === 'not_registered' ? [{ small: 'No GST has been charged.' } as Block] : []),
           { button: { label: inv.payByCard ? 'View, print or pay by card' : 'View or print the invoice', url: inv.url } },
           { h: 'How to pay' },

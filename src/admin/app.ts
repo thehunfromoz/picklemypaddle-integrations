@@ -63,7 +63,7 @@ import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
 import {
-  batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, setBatchNote, setClubActive, updateClub, validateClub,
+  batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
   type Club, type ClubInput,
 } from '../clubs/clubs.js';
 
@@ -135,6 +135,7 @@ const DONE: Record<string, string> = {
   club_inactive: 'The club is now inactive.',
   club_active: 'The club is active again.',
   batch_created: 'Batch recorded.',
+  return_label: 'Return label saved.',
   batch_invoiced: 'Invoiced: the invoice email goes out within a minute. The batch goes back once the club has paid.',
   batch_returned: 'Marked returned.',
   batch_cancelled: 'Batch cancelled.',
@@ -715,6 +716,7 @@ export function createAdminApp(deps: AdminDeps) {
         paddleCount: /^\d{1,3}$/.test(count) ? Number(count) : NaN,
         notes: field(body, 'notes') ?? null,
         turnaroundDays: turnaround,
+        returnLabel: field(body, 'returnLabel') === 'yes',
         now: now(),
       });
       log('admin_batch_created', { batch: batch.reference, paddles: batch.paddleCount });
@@ -735,7 +737,7 @@ export function createAdminApp(deps: AdminDeps) {
     const pays = batch.invoice
       ? { payments: await paymentsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id) }
       : undefined;
-    return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays), status);
+    return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays, await returnPostageFacts(deps.db, batch, now())), status);
   };
   app.get('/admin/batches/:ref', async (c) => batchPageFor(c, c.req.param('ref'), flashOf(c)));
   // SCRUM-102: the club pays before its batch goes back, so a batch is invoiced when re-gritted ...
@@ -746,13 +748,35 @@ export function createAdminApp(deps: AdminDeps) {
     const unchanged = field(body, 'unchangedCount') ?? '0';
     const allowanceRaw = (field(body, 'postageAllowance') ?? '').replace(/^A?\$/, '').replace(/,/g, '');
     const allowance = allowanceRaw ? parseAmount(allowanceRaw) : undefined;
+    // SCRUM-115: the return postage, when the club pays it (empty: the standard price).
+    const returnRaw = (field(body, 'returnPostage') ?? '').replace(/^A?\$/, '').replace(/,/g, '');
+    const returnCents = returnRaw ? parseAmount(returnRaw) : undefined;
     try {
       const r = await invoiceBatch(
         { db: deps.db, seller, isProduction: deps.isProduction, now: now(), payByCard: deps.paymentsConfigured ?? false },
-        { reference, unchangedCount: /^\d{1,3}$/.test(unchanged) ? Number(unchanged) : NaN, postageAllowanceCents: allowanceRaw ? (allowance ?? NaN) : null },
+        {
+          reference,
+          unchangedCount: /^\d{1,3}$/.test(unchanged) ? Number(unchanged) : NaN,
+          postageAllowanceCents: allowanceRaw ? (allowance ?? NaN) : null,
+          returnPostageCents: returnRaw ? (returnCents ?? NaN) : null,
+          returnPostageReason: field(body, 'returnPostageReason') ?? null,
+        },
       );
-      log('admin_batch_invoiced', { batch: reference, postageAllowanceCents: r.postageAllowanceCents });
+      log('admin_batch_invoiced', { batch: reference, postageAllowanceCents: r.postageAllowanceCents, returnPostageCents: r.returnPostageCents });
       return c.redirect(`/admin/batches/${reference}?done=batch_invoiced`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-115: the club's prepaid return label, ticked or cleared while the batch is Collected.
+  app.post('/admin/batches/:ref/return-label', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    try {
+      await setReturnLabel(deps.db, reference, field(body, 'returnLabel') === 'yes', now());
+      return c.redirect(`/admin/batches/${reference}?done=return_label`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);

@@ -196,6 +196,8 @@ export interface ClubInvoiceFacts {
   method: 'pickup' | 'post';
   /** The standard cost of the club's postage to us, taken off a posted batch of 6 or more paddles (SCRUM-102, agreement 5.3); 0 for none. */
   postageAllowanceCents: number;
+  /** SCRUM-115: the return postage the club pays (fewer than 2 paddles re-gritted, agreement 0.6 5.3A); 0 for none. */
+  returnPostageCents?: number;
   /** Whether clubs can pay this invoice by card from its page (SCRUM-85, second part). */
   payByCard: boolean;
 }
@@ -209,7 +211,8 @@ export function clubInvoiceSnapshot(number: string, issuedOn: string, f: ClubInv
   // Clubs deal with Attila directly (UAT 6 Nov 2026): his address is the invoice's contact.
   const seller: Seller = { ...businessSeller, email: CLUB_REPLY_TO };
   const treatment = clubTreatment(issuedOn, { gstRegisteredFrom: seller.gstRegisteredFrom });
-  const amounts = clubInvoiceAmounts(f.paddles, f.remitPerPaddleCents, treatment, f.postageAllowanceCents);
+  const returnPostage = f.returnPostageCents ?? 0;
+  const amounts = clubInvoiceAmounts(f.paddles, f.remitPerPaddleCents, treatment, f.postageAllowanceCents, returnPostage);
   const exclusive = treatment === 'gst_exclusive';
   const payId = seller.payId?.trim() || PAYID_PLACEHOLDER;
   return finish({
@@ -222,14 +225,19 @@ export function clubInvoiceSnapshot(number: string, issuedOn: string, f: ClubInv
     buyer: { name: f.clubName, ...(f.clubAbn ? { abn: formatAbn(f.clubAbn) } : {}), address: `Attn: ${f.billingName}\n${f.billingAddress}` },
     reference: f.batchReference,
     lines: [
-      {
-        description: `Paddle re-grit, both faces: club batch ${f.method === 'post' ? 'received by post' : 'collected'} ${documentDate(f.collectedOn)}${exclusive ? ' (excluding GST)' : ''}`,
-        quantity: f.paddles,
-        unitCents: f.remitPerPaddleCents,
-        amountCents: f.paddles * f.remitPerPaddleCents,
-      },
+      ...(f.paddles > 0
+        ? [{
+            description: `Paddle re-grit, both faces: club batch ${f.method === 'post' ? 'received by post' : 'collected'} ${documentDate(f.collectedOn)}${exclusive ? ' (excluding GST)' : ''}`,
+            quantity: f.paddles,
+            unitCents: f.remitPerPaddleCents,
+            amountCents: f.paddles * f.remitPerPaddleCents,
+          }]
+        : []),
       ...(f.postageAllowanceCents > 0
         ? [{ description: 'Postage allowance (standard cost of posting the batch to us, batch of 6 or more paddles)', quantity: 1, unitCents: -f.postageAllowanceCents, amountCents: -f.postageAllowanceCents }]
+        : []),
+      ...(returnPostage > 0
+        ? [{ description: `Return postage (posting the batch back: fewer than 2 paddles re-gritted, no return label)${exclusive ? ' (excluding GST)' : ''}`, quantity: 1, unitCents: returnPostage, amountCents: returnPostage }]
         : []),
     ],
     ...(exclusive ? { subtotalCents: amounts.subtotalCents } : {}),
@@ -388,7 +396,7 @@ export async function issueReceipt(q: Queryable, args: { orderId: string; paymen
  */
 export async function issueClubInvoice(
   q: Queryable,
-  args: { batchId: string; seller: Seller; isProduction: boolean; now: Date; payByCard?: boolean; postageAllowanceCents?: number },
+  args: { batchId: string; seller: Seller; isProduction: boolean; now: Date; payByCard?: boolean; postageAllowanceCents?: number; returnPostageCents?: number },
 ): Promise<string> {
   const { rows: existing } = await q.query<{ id: string }>(`SELECT id FROM documents WHERE batch_id = $1 AND kind = 'invoice'`, [args.batchId]);
   if (existing[0]) return String(existing[0].id);
@@ -405,11 +413,13 @@ export async function issueClubInvoice(
   const b = rows[0];
   if (!b) throw new DocumentError('not_found', 'No such batch.');
   const paddles = Number(b.paddle_count) - Number(b.unchanged_count);
-  if (paddles < 1) throw new DocumentError('nothing_to_invoice', 'Every paddle came back unchanged: there is nothing to invoice.');
+  const returnPostage = args.returnPostageCents ?? 0;
+  if (!Number.isInteger(returnPostage) || returnPostage < 0) throw new DocumentError('bad_amount', 'The return postage is a whole number of cents.');
+  if (paddles < 1 && returnPostage === 0) throw new DocumentError('nothing_to_invoice', 'Every paddle came back unchanged: there is nothing to invoice.');
   const issuedOn = sydneyDate(args.now);
   const terms = termsOn(issuedOn, { gstRegisteredFrom: args.seller.gstRegisteredFrom });
   const allowance = args.postageAllowanceCents ?? 0;
-  if (allowance >= paddles * terms.clubRemitPerPaddleCents) throw new DocumentError('bad_amount', 'The postage allowance must be less than the paddles’ price.');
+  if (allowance > 0 && allowance >= paddles * terms.clubRemitPerPaddleCents) throw new DocumentError('bad_amount', 'The postage allowance must be less than the paddles’ price.');
   const number = await nextNumber(q, 'INV');
   const snap = clubInvoiceSnapshot(number, issuedOn, {
     batchReference: b.reference,
@@ -423,6 +433,7 @@ export async function issueClubInvoice(
     collectedOn: b.collected_on,
     method: b.method,
     postageAllowanceCents: allowance,
+    returnPostageCents: returnPostage,
     payByCard: args.payByCard ?? false,
   }, args.seller);
   const id = await insert(q, snap, { orderId: null, batchId: args.batchId, paymentId: null, refersTo: null, now: args.now, paid: null });

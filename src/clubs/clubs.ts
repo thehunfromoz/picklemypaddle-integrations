@@ -19,6 +19,7 @@ import { DocumentError, issueClubInvoice, type Seller } from '../documents/docum
 import { quotePostage } from '../pricing/postage.js';
 import { enqueueBatchEmail, enqueueClubLinkEmails, isAllowed } from '../email/outbox.js';
 import { logLinkEvent } from './link.js';
+import { returnPostageCase } from './return-postage.js';
 import { backInPostBy, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { isValidAbn } from '../pricing/terms.js';
@@ -115,6 +116,10 @@ export interface Batch {
   notes: string | null;
   /** SCRUM-95: business days to get it back, set when it was recorded (null: recorded before, the default). */
   turnaroundDays: number | null;
+  /** SCRUM-115: the club put a prepaid return label in the box (posted batches only). */
+  returnLabel: boolean;
+  /** SCRUM-115: why the return postage differs from the standard price, if Attila changed it. */
+  returnPostageReason: string | null;
   /** The invoice issued when the batch was re-gritted, if any, and what is still owing on it. */
   invoice: { id: string; number: string; totalCents: number; dueOn: string | null; balanceCents: number } | null;
 }
@@ -328,7 +333,7 @@ export function newBatchReference(): string {
 
 const BATCH_SELECT = `
   SELECT b.id, b.reference, b.club_id, c.name AS club_name, b.status, b.status_changed_at, b.collected_on::text AS collected_on,
-         b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days,
+         b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days, b.return_label, b.return_postage_reason,
          d.id AS invoice_id, d.number AS invoice_number, d.total_cents AS invoice_total, d.due_on::text AS invoice_due,
          (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS invoice_paid
     FROM batches b JOIN clubs c ON c.id = b.club_id
@@ -350,6 +355,8 @@ interface BatchRow {
   unchanged_count: number;
   notes: string | null;
   turnaround_days: number | null;
+  return_label: boolean;
+  return_postage_reason: string | null;
   invoice_id: string | null;
   invoice_number: string | null;
   invoice_total: number | null;
@@ -373,6 +380,8 @@ const toBatch = (r: BatchRow): Batch => ({
   unchangedCount: Number(r.unchanged_count),
   notes: r.notes,
   turnaroundDays: r.turnaround_days === null ? null : Number(r.turnaround_days),
+  returnLabel: r.return_label === true,
+  returnPostageReason: r.return_postage_reason,
   invoice: r.invoice_id && r.invoice_number
     ? { id: String(r.invoice_id), number: r.invoice_number, totalCents: Number(r.invoice_total), dueOn: r.invoice_due, balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0) }
     : null,
@@ -411,7 +420,7 @@ export function cleanTracking(v: string | null | undefined): string {
 /** Records a batch collected from, or received by post from, an active club (SCRUM-85 AC2). */
 export async function createBatch(
   db: Db,
-  args: { clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null; turnaroundDays?: number },
+  args: { clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null; turnaroundDays?: number; returnLabel?: boolean },
 ): Promise<Batch> {
   const turnaround = args.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS;
   if (!Number.isInteger(turnaround) || turnaround < TURNAROUND_MIN || turnaround > TURNAROUND_MAX) {
@@ -427,6 +436,8 @@ export async function createBatch(
   if (!isBatchMethod(method)) throw new ClubError('bad_method', 'Choose picked up or received by post.');
   const inbound = cleanTracking(args.inboundTracking);
   if (inbound && method !== 'post') throw new ClubError('bad_tracking', 'A tracking number only goes with a batch received by post.');
+  const returnLabel = args.returnLabel ?? false;
+  if (returnLabel && method !== 'post') throw new ClubError('bad_label', 'A return label only comes with a batch received by post.');
   const club = await findClub(db, args.clubId);
   if (!club) throw new ClubError('no_club', 'No such club.');
   if (club.status !== 'active') throw new ClubError('club_inactive', 'This club isn’t active: reactivate it before recording a batch.');
@@ -435,9 +446,9 @@ export async function createBatch(
       const reference = newBatchReference();
       await db.tx(async (q) => {
         const { rows: made } = await q.query<{ id: string }>(
-          `INSERT INTO batches (reference, club_id, status, status_changed_at, collected_on, paddle_count, notes, method, inbound_tracking, turnaround_days, created_at, updated_at)
-           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $3, $3) RETURNING id`,
-          [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null, turnaround],
+          `INSERT INTO batches (reference, club_id, status, status_changed_at, collected_on, paddle_count, notes, method, inbound_tracking, turnaround_days, return_label, created_at, updated_at)
+           VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $10, $3, $3) RETURNING id`,
+          [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null, turnaround, returnLabel],
         );
         await enqueueClubCrmSync(q, club.id, args.now);
         // SCRUM-111: the club's contacts are told we have the paddles, with the club link (their receipt).
@@ -495,6 +506,47 @@ export function standardPostage(paddles: number, postcode: string | null, date: 
 }
 
 export const MAX_POSTAGE_ALLOWANCE_CENTS = 20_000;
+export const MAX_RETURN_POSTAGE_CENTS = 20_000;
+export const MAX_RETURN_POSTAGE_REASON = 500;
+
+/**
+ * SCRUM-115: the newest agreement version the club had accepted on `onDate` (the day a batch came
+ * into our hands: a batch sent under 0.5 keeps 0.5's terms even if 0.6 is accepted later), or null.
+ */
+export async function acceptedAgreementVersion(q: Queryable, clubId: string, onDate: string): Promise<number | null> {
+  const { rows } = await q.query<{ v: number | null }>(
+    'SELECT max(version) AS v FROM club_agreements WHERE club_id = $1 AND accepted_on IS NOT NULL AND accepted_on <= $2::date',
+    [clubId, onDate],
+  );
+  return rows[0]?.v == null ? null : Number(rows[0].v);
+}
+
+/**
+ * SCRUM-115: what the batch page needs to say about return postage: the club's accepted agreement
+ * version and the standard price for posting this batch back (or why it can't be worked out).
+ */
+export async function returnPostageFacts(q: Queryable, b: Pick<Batch, 'clubId' | 'paddleCount' | 'collectedOn'>, now: Date): Promise<{ acceptedVersion: number | null; standard: { cents: number } | { reason: string } }> {
+  const { rows } = await q.query<{ venue_postcode: string | null; billing_address: string | null }>('SELECT venue_postcode, billing_address FROM clubs WHERE id = $1', [b.clubId]);
+  const c = rows[0];
+  return {
+    acceptedVersion: await acceptedAgreementVersion(q, b.clubId, b.collectedOn),
+    standard: standardPostage(b.paddleCount, c?.venue_postcode ?? postcodeFromAddress(c?.billing_address), sydneyDate(now)),
+  };
+}
+
+/** SCRUM-115: ticks or clears "the club included a return label", while the batch is still Collected. */
+export async function setReturnLabel(db: Queryable, reference: string, on: boolean, now: Date): Promise<void> {
+  // One guarded statement, so it can't slip in after an invoice (which locks the row) has been issued.
+  const { rows: done } = await db.query(
+    `UPDATE batches SET return_label = $2, updated_at = $3 WHERE reference = $1 AND method = 'post' AND status = 'collected' RETURNING id`,
+    [reference, on, now],
+  );
+  if (done.length === 1) return;
+  const { rows } = await db.query<{ method: BatchMethod }>('SELECT method FROM batches WHERE reference = $1', [reference]);
+  if (!rows[0]) throw new ClubError('no_batch', 'No such batch.');
+  if (rows[0].method !== 'post') throw new ClubError('bad_label', 'A return label only comes with a batch received by post.');
+  throw new ClubError('label_fixed', 'The return label can only be changed before the batch is invoiced or returned.');
+}
 
 /**
  * A batch is re-gritted: in one transaction its invoice is issued (re-gritted paddles only, with
@@ -505,27 +557,52 @@ export const MAX_POSTAGE_ALLOWANCE_CENTS = 20_000;
  */
 export async function invoiceBatch(
   deps: ReturnDeps,
-  args: { reference: string; unchangedCount: number; postageAllowanceCents?: number | null },
-): Promise<{ invoiceId: string; postageAllowanceCents: number }> {
+  args: { reference: string; unchangedCount: number; postageAllowanceCents?: number | null; returnPostageCents?: number | null; returnPostageReason?: string | null },
+): Promise<{ invoiceId: string; postageAllowanceCents: number; returnPostageCents: number }> {
   const { now } = deps;
   checkCount(args.unchangedCount, 'Paddles returned unchanged');
   try {
     return await deps.db.tx(async (q) => {
-      const { rows } = await q.query<{ id: string; club_id: string; paddle_count: number; status: BatchStatus; method: BatchMethod; venue_postcode: string | null; billing_address: string | null }>(
-        `SELECT b.id, b.club_id, b.paddle_count, b.status, b.method, c.venue_postcode, c.billing_address
+      const { rows } = await q.query<{ id: string; club_id: string; paddle_count: number; status: BatchStatus; method: BatchMethod; return_label: boolean; collected_on: string; venue_postcode: string | null; billing_address: string | null }>(
+        `SELECT b.id, b.club_id, b.paddle_count, b.status, b.method, b.return_label, b.collected_on::text AS collected_on, c.venue_postcode, c.billing_address
            FROM batches b JOIN clubs c ON c.id = b.club_id WHERE b.reference = $1 FOR UPDATE OF b`,
         [args.reference],
       );
       const b = rows[0];
       if (!b) throw new ClubError('no_batch', 'No such batch.');
       if (b.status !== 'collected') throw new ClubError('not_collected', 'Only a collected batch can be invoiced.');
-      if (args.unchangedCount >= Number(b.paddle_count)) throw new ClubError('nothing_to_invoice', 'Every paddle is unchanged, so there is nothing to invoice: return the batch without an invoice instead.');
+      if (args.unchangedCount > Number(b.paddle_count)) throw new ClubError('nothing_to_invoice', 'More paddles are marked unchanged than are in the batch.');
+      const regritted = Number(b.paddle_count) - args.unchangedCount;
+      const postcode = b.venue_postcode ?? postcodeFromAddress(b.billing_address);
+      // SCRUM-115: fewer than 2 re-gritted, posted, no label, agreement 0.6 or later: the club pays the return postage.
+      const due = returnPostageCase({ method: b.method, returnLabel: b.return_label, regritted }, await acceptedAgreementVersion(q, b.club_id, b.collected_on)) === 'charged';
+      if (regritted === 0 && !due) throw new ClubError('nothing_to_invoice', 'Every paddle is unchanged, so there is nothing to invoice: return the batch without an invoice instead.');
+      let returnPostage = 0;
+      let reason: string | null = null;
+      if (due) {
+        const std = standardPostage(Number(b.paddle_count), postcode, sydneyDate(now));
+        if (args.returnPostageCents != null) {
+          returnPostage = args.returnPostageCents;
+          if (!Number.isInteger(returnPostage) || returnPostage < 1 || returnPostage > MAX_RETURN_POSTAGE_CENTS) {
+            throw new ClubError('bad_return_postage', `The return postage is between A$0.01 and A$${MAX_RETURN_POSTAGE_CENTS / 100}.`);
+          }
+          reason = clean(args.returnPostageReason) || null;
+          if (reason && reason.length > MAX_RETURN_POSTAGE_REASON) throw new ClubError('bad_reason', `The reason can be up to ${MAX_RETURN_POSTAGE_REASON} characters.`);
+          if (!reason && !('cents' in std && std.cents === returnPostage)) {
+            throw new ClubError('reason_needed', 'Give a reason when the return postage isn’t the standard price.');
+          }
+        } else {
+          if ('reason' in std) throw new ClubError('return_postage_needed', `${std.reason} (This is for the return postage.)`);
+          returnPostage = std.cents;
+        }
+      }
       let allowance = 0;
-      if (b.method === 'post' && Number(b.paddle_count) >= POSTAGE_ALLOWANCE_MIN) {
+      // The allowance comes off the paddles' price, so a batch with none re-gritted has none (agreement 5.3).
+      if (b.method === 'post' && Number(b.paddle_count) >= POSTAGE_ALLOWANCE_MIN && regritted > 0) {
         if (args.postageAllowanceCents != null) {
           allowance = args.postageAllowanceCents;
         } else {
-          const std = standardPostage(Number(b.paddle_count), b.venue_postcode ?? postcodeFromAddress(b.billing_address), sydneyDate(now));
+          const std = standardPostage(Number(b.paddle_count), postcode, sydneyDate(now));
           if ('reason' in std) throw new ClubError('postage_needed', std.reason);
           allowance = std.cents;
         }
@@ -533,13 +610,13 @@ export async function invoiceBatch(
           throw new ClubError('bad_postage', `The postage allowance is between A$0.01 and A$${MAX_POSTAGE_ALLOWANCE_CENTS / 100}.`);
         }
       }
-      await q.query(`UPDATE batches SET unchanged_count = $2, updated_at = $3 WHERE id = $1`, [b.id, args.unchangedCount, now]);
+      await q.query(`UPDATE batches SET unchanged_count = $2, return_postage_reason = $4, updated_at = $3 WHERE id = $1`, [b.id, args.unchangedCount, now, reason]);
       const invoiceId = await issueClubInvoice(q, {
-        batchId: b.id, seller: deps.seller, isProduction: deps.isProduction, now, payByCard: deps.payByCard ?? false, postageAllowanceCents: allowance,
+        batchId: b.id, seller: deps.seller, isProduction: deps.isProduction, now, payByCard: deps.payByCard ?? false, postageAllowanceCents: allowance, returnPostageCents: returnPostage,
       });
       await q.query(`UPDATE batches SET status = 'invoiced', status_changed_at = $2, updated_at = $2 WHERE id = $1`, [b.id, now]);
       await enqueueClubCrmSync(q, b.club_id, now);
-      return { invoiceId, postageAllowanceCents: allowance };
+      return { invoiceId, postageAllowanceCents: allowance, returnPostageCents: returnPostage };
     });
   } catch (err) {
     if (err instanceof DocumentError) throw new ClubError(err.code, err.message);
@@ -561,8 +638,8 @@ export async function returnBatch(
   if (args.returnedOn > sydneyDate(now)) throw new ClubError('future_date', 'The return date can’t be in the future.');
   const returnTracking = cleanTracking(args.returnTracking);
   await deps.db.tx(async (q) => {
-    const { rows } = await q.query<{ id: string; club_id: string; collected_on: string; paddle_count: number; status: BatchStatus; method: BatchMethod }>(
-      `SELECT id, club_id, collected_on::text AS collected_on, paddle_count, status, method FROM batches WHERE reference = $1 FOR UPDATE`,
+    const { rows } = await q.query<{ id: string; club_id: string; collected_on: string; paddle_count: number; status: BatchStatus; method: BatchMethod; return_label: boolean }>(
+      `SELECT id, club_id, collected_on::text AS collected_on, paddle_count, status, method, return_label FROM batches WHERE reference = $1 FOR UPDATE`,
       [args.reference],
     );
     const b = rows[0];
@@ -572,6 +649,10 @@ export async function returnBatch(
       if (args.unchangedCount === undefined) throw new ClubError('not_paid', 'The club pays before the batch goes back: invoice it first.');
       checkCount(args.unchangedCount, 'Paddles returned unchanged');
       if (args.unchangedCount !== Number(b.paddle_count)) throw new ClubError('not_paid', 'Only a batch with every paddle unchanged goes back without an invoice: invoice this one first.');
+      // SCRUM-115: posted, no label, agreement 0.6 or later: the club owes the return postage first.
+      if (returnPostageCase({ method: b.method, returnLabel: b.return_label, regritted: 0 }, await acceptedAgreementVersion(q, b.club_id, b.collected_on)) === 'charged') {
+        throw new ClubError('return_postage_owed', 'The club pays the return postage for this batch (no paddle re-gritted, no return label, agreement 5.3A): invoice it first, with every paddle as unchanged.');
+      }
       await q.query(`UPDATE batches SET unchanged_count = $2 WHERE id = $1`, [b.id, args.unchangedCount]);
     } else if (b.status === 'invoiced') {
       throw new ClubError('not_paid', 'The invoice isn’t paid yet: the club pays before the batch goes back.');

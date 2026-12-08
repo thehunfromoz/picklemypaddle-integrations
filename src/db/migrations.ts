@@ -803,6 +803,18 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX club_link_requests_day_idx ON club_link_requests (day, at DESC, id DESC);
     `,
   },
+  {
+    version: 27,
+    name: 'club return postage',
+    sql: `
+      -- SCRUM-115 (decided 8 Dec 2026): a posted batch can come with the club's prepaid return label;
+      -- without one, and with fewer than 2 paddles re-gritted, the club pays the return postage
+      -- (agreement 0.6). When Attila changes the standard price, his reason is kept with the batch.
+      ALTER TABLE batches ADD COLUMN return_label boolean NOT NULL DEFAULT false;
+      ALTER TABLE batches ADD COLUMN return_postage_reason text CHECK (return_postage_reason IS NULL OR char_length(return_postage_reason) BETWEEN 1 AND 500);
+      ALTER TABLE batches ADD CONSTRAINT batches_label_only_by_post CHECK (NOT return_label OR method = 'post');
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
