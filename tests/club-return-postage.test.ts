@@ -16,6 +16,9 @@ import { createBatch, createClub, findBatch, invoiceBatch, returnBatch, setRetur
 import { recordClubPayment } from '../src/clubs/payments.js';
 import { FREE_RETURN_MIN_REGRITTED, returnPostageCase } from '../src/clubs/return-postage.js';
 import { DEFAULT_SELLER } from '../src/documents/documents.js';
+import { processOutbox } from '../src/email/outbox.js';
+import type { EmailMessage } from '../src/email/sender.js';
+import { SITE } from './helpers/app.js';
 import { clubInvoiceAmounts } from '../src/pricing/terms.js';
 import { makeAdmin } from './helpers/admin.js';
 import { makeApp, type TestApp } from './helpers/app.js';
@@ -55,6 +58,11 @@ const invoiceOf = async (reference: string) => {
   );
   return rows[0] ? (JSON.parse(rows[0].snapshot) as { lines: { description: string; amountCents: number }[]; totalCents: number }) : null;
 };
+const invoiceEmail = async () => {
+  const sent: EmailMessage[] = [];
+  await processOutbox({ db: t.db, sender: { name: 'fake', send: async (m) => (sent.push(m), { id: 'e' }) }, settings: { isProduction: false, allowList: ['jo@test.picklemypaddle.com'], siteUrl: SITE, adminUrl: null }, now: () => t.clock.now });
+  return sent.find((m) => / Invoice \S+-INV-/.test(m.subject))!;
+};
 const returnLine = (s: { lines: { description: string; amountCents: number }[] }) => s.lines.find((l) => l.description.startsWith('Return postage'));
 
 describe('the rule', () => {
@@ -71,10 +79,10 @@ describe('the rule', () => {
   });
 
   it('adds return postage before GST, and allows an invoice for the postage alone', () => {
-    expect(clubInvoiceAmounts(1, 5400, 'none', 0, 1500)).toEqual({ subtotalCents: 6900, gstCents: 0, totalCents: 6900 });
+    expect(clubInvoiceAmounts(1, 5400, 'not_registered', 0, 1500)).toEqual({ subtotalCents: 6900, gstCents: 0, totalCents: 6900 });
     expect(clubInvoiceAmounts(0, 5400, 'gst_exclusive', 0, 1500)).toEqual({ subtotalCents: 1500, gstCents: 150, totalCents: 1650 });
-    expect(() => clubInvoiceAmounts(0, 5400, 'none', 0, 0)).toThrow(/at least one paddle/);
-    expect(() => clubInvoiceAmounts(0, 5400, 'none', 100, 1500)).toThrow(/allowance/);
+    expect(() => clubInvoiceAmounts(0, 5400, 'not_registered', 0, 0)).toThrow(/at least one paddle/);
+    expect(() => clubInvoiceAmounts(0, 5400, 'not_registered', 100, 1500)).toThrow(/allowance/);
   });
 });
 
@@ -238,5 +246,47 @@ describe('AC5: no return postage otherwise', () => {
     expect(page).toContain('has accepted agreement 0.5, before 0.6');
     expect(page).toContain('Return, nothing to invoice');
     await returnBatch({ db: t.db, now: t.clock.now }, { reference: none.reference, returnedOn: '2026-12-08', unchangedCount: 2 });
+  });
+});
+
+describe('review fixes', () => {
+  it('the invoice email shows the return postage, and a postage-only one says so', async () => {
+    await app();
+    const c = await club();
+    const one = await posted(c.id, 3);
+    await invoiceBatch(deps(), { reference: one.reference, unchangedCount: 2 });
+    const m1 = await invoiceEmail();
+    expect(m1.subject).toMatch(/: 1 paddle re-gritted$/);
+    expect(m1.text).toContain('Return postage');
+    const none = await posted(c.id, 2);
+    await invoiceBatch(deps(), { reference: none.reference, unchangedCount: 2 });
+    const m0 = await invoiceEmail();
+    expect(m0.subject).toContain(`for Club 0.6: return postage for batch ${none.reference}`);
+    expect(m0.text).toContain('none of its paddles could be re-gritted');
+    expect(m0.text).not.toMatch(/re-gritted: \d+ paddle/);
+  });
+
+  it('a batch received before the club accepted 0.6 keeps free return postage', async () => {
+    await app();
+    const c = await club(V05);
+    const b = await createBatch(t.db, { clubId: c.id, collectedOn: '2026-12-03', paddleCount: 2, notes: null, now: t.clock.now, method: 'post' });
+    await sendAgreement(t.db, { clubId: c.id, isProduction: false, now: t.clock.now });
+    await recordAcceptance(t.db, { clubId: c.id, version: '6', acceptedOn: '2026-12-08', acceptedBy: 'Jo', note: '', now: t.clock.now });
+    expect((await invoiceBatch(deps(), { reference: b.reference, unchangedCount: 1 })).returnPostageCents).toBe(0);
+    const later = await posted(c.id, 2); // received 7 Dec, before the 8 Dec acceptance: still 0.5
+    await returnBatch({ db: t.db, now: t.clock.now }, { reference: later.reference, returnedOn: '2026-12-08', unchangedCount: 2 });
+  });
+
+  it('the label can\'t change on a cancelled or returned batch', async () => {
+    await app();
+    const c = await club();
+    const b = await posted(c.id, 2, true);
+    await t.db.query(`UPDATE batches SET status = 'cancelled' WHERE reference = $1`, [b.reference]);
+    await expect(setReturnLabel(t.db, b.reference, false, t.clock.now)).rejects.toMatchObject({ code: 'label_fixed' });
+    expect((await findBatch(t.db, b.reference))!.returnLabel).toBe(true);
+  });
+
+  it('5.3A prices the postage to the postcode the code uses', () => {
+    expect(agreementLines(V06).join('\n')).toContain('posting that batch back to the club’s venue postcode (or, if none is recorded, the postcode of its billing address) on the invoice date');
   });
 });

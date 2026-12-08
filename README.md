@@ -675,7 +675,9 @@ members' details, so only the club's name and billing details are held here.
   have no postage. The rule is `returnPostageCase` in `src/clubs/return-postage.ts`.
 - Only for clubs that have accepted agreement **0.6** or later (its new 5.3A). Agreement 0.5 promised we
   pay for every batch, so a club still on it keeps that: its posted batches show a warning, and the
-  latest agreement can be sent from the Clubs list.
+  latest agreement can be sent from the Clubs list. What counts is the version accepted on the day the
+  batch reached us: a batch sent under 0.5 keeps free return postage even if 0.6 is accepted later.
+- The invoice email shows the return postage; a postage-only invoice has its own subject and opening.
 - "The club included a prepaid return label" is a tick box when recording a posted batch, shown on the
   batch page and changeable until the batch is invoiced or returned.
 - With 1 paddle re-gritted, the invoice gets a "Return postage" line: Australia Post's standard price

@@ -426,14 +426,17 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
     );
     tokenId = String(t[0]!.id);
     const snap = JSON.parse(doc.snapshot) as DocumentSnapshot;
+    // Found by what each line is, not where it sits (SCRUM-115: a postage-only invoice has no paddle line).
+    const line = (start: string) => snap.lines.find((l) => l.description.startsWith(start));
     invoice = {
       number: doc.number,
       url: clubDocumentUrl(settings.siteUrl, doc.number, token),
-      paddles: snap.lines[0]?.quantity ?? 0,
+      paddles: line('Paddle re-grit')?.quantity ?? 0,
       subtotalCents: snap.subtotalCents,
       gstCents: snap.gstCents,
       totalCents: snap.totalCents,
-      postageAllowanceCents: snap.lines.length > 1 ? -(snap.lines[1]?.amountCents ?? 0) : 0,
+      postageAllowanceCents: -(line('Postage allowance')?.amountCents ?? 0),
+      returnPostageCents: line('Return postage')?.amountCents ?? 0,
       treatment: snap.treatment,
       payId: snap.payId ?? '',
       payByCard: snap.payByCard === true,
