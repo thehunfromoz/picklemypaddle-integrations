@@ -56,10 +56,10 @@ import { parseListQuery } from './order-list.js';
 import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type Flash, type PageContext } from './pages.js';
 import { ADMIN_CSS } from './style.js';
 import { ADMIN_JS } from './script.js';
-import { batchesPage, batchPage, clubPage, clubsPage, type ClubsPageExtras } from './club-pages.js';
+import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
-import { linkEvents, linkRequestCounts, sendClubLink } from '../clubs/link.js';
+import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
 import {
@@ -531,6 +531,15 @@ export function createAdminApp(deps: AdminDeps) {
     standings: await agreementStandings(deps.db),
     live: liveAgreement(deps.isProduction),
     linkRequests: await linkRequestCounts(deps.db, now()),
+  });
+  // SCRUM-114: one day's logged "Email me my club link" requests: only the days the Clubs page shows
+  // (nothing older is kept); anything else, including a date that isn't one, is a 404.
+  app.get('/admin/link-requests/:day', async (c) => {
+    const day = c.req.param('day');
+    const counted = (await linkRequestCounts(deps.db, now())).find((d) => d.day === day);
+    if (!counted) return c.html(notFoundPage(ctx(c), 'There is no such day in the last 14 days.'), 404);
+    const total = counted.emailed + counted.unmatched + counted.limited + counted.invalid;
+    return c.html(linkRequestDayPage(ctx(c), day, await linkRequestLog(deps.db, day), total));
   });
   app.get('/admin/clubs', async (c) => {
     const clubs = await listClubs(deps.db);

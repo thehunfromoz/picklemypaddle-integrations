@@ -341,3 +341,14 @@ test('the ☰ menu opens to every section; "All clubs" ticks and clears the club
   await expect(row).toContainText('no reply yet');
   await expect(row.getByTestId('club-tick')).toBeVisible(); // not accepted yet, so it can be sent again
 });
+
+// SCRUM-114: the "Email me my club link" counters sit behind one line; Close (admin.js) shuts them again.
+test('the club link counters open from one line and close with the Close button', async ({ page }) => {
+  await page.goto('/admin/clubs');
+  const table = page.getByTestId('link-requests');
+  await expect(table).toBeHidden();
+  await page.locator('summary', { hasText: 'Email me my club link' }).click();
+  await expect(table).toBeVisible();
+  await page.getByTestId('link-requests-toggle').getByRole('button', { name: 'Close' }).click();
+  await expect(table).toBeHidden();
+});

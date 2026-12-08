@@ -14,7 +14,8 @@
  *  AC7 a paid club invoice shows "Thank you for your business." instead of how and when to pay; the stored
  *      invoice is unchanged.
  *  AC8 the admin's links are in a ☰ menu.
- *  AC9 "Email me my club link" requests are counted per day by outcome; nothing personal is kept.
+ *  AC9 "Email me my club link" requests are counted per day by outcome; the counts table holds counts only
+ *      (SCRUM-114 adds a separate log of the newest 20 a day: tests/club-link-request-log.test.ts).
  *  AC10 the Clubs page shows the last 14 days; the nightly clean-up drops older days.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -338,7 +339,7 @@ describe('AC9 and AC10: "Email me my club link" counters', () => {
     expect(days.find((d) => d.day === '2026-11-25')!.unmatched).toBe(2);
 
     const html = await (await (await makeAdmin(t)).get('/admin/clubs')).text();
-    expect(html).toContain('“Email me my club link”: last 14 days');
+    expect(html).toContain('“Email me my club link”: 5 requests in the last 14 days'); // SCRUM-114: one line that opens
     expect(html).toContain('No club matched');
     expect(html).toContain('Mon 7 Dec');
 

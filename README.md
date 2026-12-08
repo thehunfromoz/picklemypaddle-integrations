@@ -658,6 +658,16 @@ members' details, so only the club's name and billing details are held here.
   the default; an unknown status is still a 404. The rows are built and sorted in
   `src/admin/order-list.ts`.
 
+## "Email me my club link": the request log (SCRUM-114, decided 8 Dec 2026)
+
+- On the Clubs page the 14-day counters sit behind one line ("… N requests in the last 14 days"),
+  closed by default; a Close button (admin.js) shuts the table again. Each day with requests links to
+  `/admin/link-requests/<day>` (only the last 14 days; anything else is a 404).
+- Each request is also logged with the address as typed (cut to 254 characters), its outcome and the
+  club(s) matched (a NUL character is stored as �). Only the newest 20 of each Sydney day are kept, so a flood can never hold more than
+  280 rows; the counts still count every request. The nightly job drops days past 14. No IP address.
+- The privacy page mentions this log (site).
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

@@ -12,7 +12,7 @@ import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment }
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
-import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay } from '../clubs/link.js';
+import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_LOG_PER_DAY, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay, type LoggedLinkRequest } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 
@@ -80,14 +80,46 @@ const weekDay = (iso: string) => {
   return new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))).replace(',', '');
 };
 
-/** SCRUM-111 E: "Email me my club link" by day. Counts only: never an address. */
+/**
+ * SCRUM-111 E, SCRUM-114: "Email me my club link" by day, behind one line that opens the table (a
+ * details element: no script needed; the Close button uses /admin/admin.js). Each day with requests
+ * links to its log.
+ */
 function linkRequestsSection(days: LinkRequestDay[]): Html {
-  return html`<h2>“Email me my club link”: last ${LINK_REQUEST_DAYS} days</h2>
-<p class="small">How many requests came from the club page each day, by what happened. Only the counts are kept: never an address. A run of “No club matched” or “Refused by the limit” is worth a look.</p>
+  const total = days.reduce((n, d) => n + LINK_REQUEST_OUTCOMES.reduce((m, o) => m + d[o], 0), 0);
+  const dayTotal = (d: LinkRequestDay) => LINK_REQUEST_OUTCOMES.reduce((m, o) => m + d[o], 0);
+  return html`<details class="link-requests" data-testid="link-requests-toggle">
+<summary><h2>“Email me my club link”: ${total} ${total === 1 ? 'request' : 'requests'} in the last ${LINK_REQUEST_DAYS} days</h2></summary>
+<p class="small">How many requests came from the club page each day, by what happened. Click a day to see its newest ${LINK_REQUEST_LOG_PER_DAY} requests with the address typed (kept ${LINK_REQUEST_DAYS} days). A run of “No club matched” or “Refused by the limit” is worth a look.</p>
 <table class="list" data-testid="link-requests">
 <thead><tr><th scope="col">Day</th>${LINK_REQUEST_OUTCOMES.map((o) => html`<th scope="col" class="num">${LINK_REQUEST_OUTCOME_LABELS[o]}</th>`)}</tr></thead>
-<tbody>${days.map((d) => html`<tr><td>${weekDay(d.day)}</td>${LINK_REQUEST_OUTCOMES.map((o) => html`<td class="num">${d[o] || '·'}</td>`)}</tr>`)}</tbody>
-</table>`;
+<tbody>${days.map(
+    (d) =>
+      html`<tr><td>${dayTotal(d) > 0 ? html`<a href="/admin/link-requests/${d.day}">${weekDay(d.day)}</a>` : weekDay(d.day)}</td>${LINK_REQUEST_OUTCOMES.map((o) => html`<td class="num">${d[o] || '·'}</td>`)}</tr>`,
+  )}</tbody>
+</table>
+<p><button type="button" class="secondary" data-close-details>Close</button></p>
+</details>`;
+}
+
+/** SCRUM-114: one day's logged "Email me my club link" requests, newest first. */
+export function linkRequestDayPage(ctx: PageContext, day: string, rows: LoggedLinkRequest[], counted: number): string {
+  const title = `“Email me my club link”: ${weekDay(day)}`;
+  return layout(
+    ctx,
+    title,
+    html`<p><a href="/admin/clubs">← Clubs</a></p>
+<h1>${title}</h1>
+<p class="small">${counted} ${counted === 1 ? 'request' : 'requests'} that day. The newest ${LINK_REQUEST_LOG_PER_DAY} are kept with the address as typed, for ${LINK_REQUEST_DAYS} days.</p>
+${
+  rows.length === 0
+    ? html`<p class="empty">No requests are logged for this day.</p>`
+    : html`<table class="list" data-testid="link-request-log">
+<thead><tr><th scope="col">Time</th><th scope="col">Address typed</th><th scope="col">What happened</th><th scope="col">Club</th></tr></thead>
+<tbody>${rows.map((r) => html`<tr><td>${when(r.at)}</td><td>${r.email || html`<span class="small">(empty)</span>`}</td><td>${LINK_REQUEST_OUTCOME_LABELS[r.outcome]}</td><td>${r.clubs ?? '—'}</td></tr>`)}</tbody>
+</table>`
+}`,
+  );
 }
 
 export function clubsPage(ctx: PageContext, clubs: (Club & { openBatches: number })[], extras: ClubsPageExtras, flash?: Flash, form?: Partial<Club>): string {

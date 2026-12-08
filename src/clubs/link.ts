@@ -72,8 +72,8 @@ export async function sendClubLink(db: Db, clubId: string, opts: { replace: bool
  */
 export async function requestClubLink(db: Db, email: string, now: Date): Promise<{ clubs: number }> {
   const e = email.trim().toLowerCase();
-  const { rows } = await db.query<{ id: string }>(
-    `SELECT id FROM clubs WHERE status = 'active' AND (lower(billing_email) = $1 OR lower(contact_email) = $1)`,
+  const { rows } = await db.query<{ id: string; name: string }>(
+    `SELECT id, name FROM clubs WHERE status = 'active' AND (lower(billing_email) = $1 OR lower(contact_email) = $1) ORDER BY name`,
     [e],
   );
   for (const c of rows) {
@@ -81,13 +81,13 @@ export async function requestClubLink(db: Db, email: string, now: Date): Promise
       if ((await enqueueClubLinkEmails(q, c.id, now, 'requested')) > 0) await logLinkEvent(q, c.id, 'requested', now);
     });
   }
-  await countLinkRequest(db, rows.length > 0 ? 'emailed' : 'unmatched', now);
+  await recordLinkRequest(db, { outcome: rows.length > 0 ? 'emailed' : 'unmatched', at: now, email, clubs: rows.map((r) => r.name) });
   return { clubs: rows.length };
 }
 
 // ── "Email me my club link" counters (SCRUM-111) ─────────────────────────────
 
-/** What became of one "Email me my club link" request. Counted per Sydney day; nothing else is kept. */
+/** What became of one "Email me my club link" request. Counted per Sydney day (SCRUM-111); the newest 20 a day are also logged (SCRUM-114). */
 export const LINK_REQUEST_OUTCOMES = ['emailed', 'unmatched', 'limited', 'invalid'] as const;
 export type LinkRequestOutcome = (typeof LINK_REQUEST_OUTCOMES)[number];
 export const LINK_REQUEST_OUTCOME_LABELS: Record<LinkRequestOutcome, string> = {
@@ -105,6 +105,47 @@ export async function countLinkRequest(q: Queryable, outcome: LinkRequestOutcome
      ON CONFLICT (day, outcome) DO UPDATE SET n = club_link_request_counts.n + 1`,
     [sydneyDate(at), outcome],
   );
+}
+
+/** SCRUM-114: how many requests a day are logged with their address (the newest ones). */
+export const LINK_REQUEST_LOG_PER_DAY = 20;
+export const MAX_LOGGED_EMAIL = 254;
+
+/**
+ * Counts a request (every one), and logs it with the address as typed, keeping only the newest
+ * LINK_REQUEST_LOG_PER_DAY of its Sydney day, so a flood can never grow the table.
+ */
+export async function recordLinkRequest(
+  q: Queryable,
+  r: { outcome: LinkRequestOutcome; at: Date; email: string; clubs?: readonly string[] },
+): Promise<void> {
+  const day = sydneyDate(r.at);
+  await countLinkRequest(q, r.outcome, r.at);
+  // Postgres text can't hold NUL: it is shown as the replacement character instead.
+  await q.query(`INSERT INTO club_link_requests (at, day, email, outcome, clubs) VALUES ($1, $2::date, $3, $4, $5)`, [
+    r.at, day, r.email.replace(/\u0000/g, '\uFFFD').slice(0, MAX_LOGGED_EMAIL), r.outcome, r.clubs && r.clubs.length > 0 ? r.clubs.join(', ') : null,
+  ]);
+  await q.query(
+    `DELETE FROM club_link_requests WHERE day = $1::date AND id NOT IN
+       (SELECT id FROM club_link_requests WHERE day = $1::date ORDER BY at DESC, id DESC LIMIT $2)`,
+    [day, LINK_REQUEST_LOG_PER_DAY],
+  );
+}
+
+export interface LoggedLinkRequest {
+  at: Date;
+  email: string;
+  outcome: LinkRequestOutcome;
+  clubs: string | null;
+}
+
+/** SCRUM-114: one day's logged requests, newest first. */
+export async function linkRequestLog(q: Queryable, day: string): Promise<LoggedLinkRequest[]> {
+  const { rows } = await q.query<{ at: Date; email: string; outcome: LinkRequestOutcome; clubs: string | null }>(
+    'SELECT at, email, outcome, clubs FROM club_link_requests WHERE day = $1::date ORDER BY at DESC, id DESC',
+    [day],
+  );
+  return rows.map((r) => ({ at: new Date(r.at), email: r.email, outcome: r.outcome, clubs: r.clubs }));
 }
 
 export type LinkRequestDay = { day: string } & Record<LinkRequestOutcome, number>;
@@ -125,12 +166,14 @@ export async function linkRequestCounts(q: Queryable, now: Date): Promise<LinkRe
   });
 }
 
-/** Nightly: drops counters older than the days the Clubs page shows. */
+/** Nightly: drops counters, and logged requests (SCRUM-114), older than the days the Clubs page shows. */
 export async function pruneLinkRequestCounts(q: Queryable, now: Date): Promise<number> {
   const [y, m, d] = sydneyDate(now).split('-').map(Number) as [number, number, number];
   const oldest = new Date(Date.UTC(y, m - 1, d - (LINK_REQUEST_DAYS - 1))).toISOString().slice(0, 10);
   const { rows } = await q.query<{ n: number | string }>(
-    'WITH gone AS (DELETE FROM club_link_request_counts WHERE day < $1::date RETURNING 1) SELECT count(*) AS n FROM gone',
+    `WITH gone AS (DELETE FROM club_link_request_counts WHERE day < $1::date RETURNING 1),
+          logged AS (DELETE FROM club_link_requests WHERE day < $1::date RETURNING 1)
+     SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM logged) AS n`,
     [oldest],
   );
   return Number(rows[0]?.n ?? 0);
