@@ -42,6 +42,9 @@ const facts: ClubInvoiceFacts = {
   payByCard: false,
 };
 
+/** SCRUM-111 queues a pickup email with each batch; tests about the invoice email set it aside (club-link.test.ts covers it). */
+const dropPickupEmails = (t: TestApp) => t.db.query("DELETE FROM outbox WHERE template = 'club_link'");
+
 describe('club invoice amounts (GST on top for clubs, decided 4 Nov 2026)', () => {
   it('before registration: paddles × A$54, no GST', () => {
     expect(clubInvoiceAmounts(23, 5400, 'not_registered')).toEqual({ subtotalCents: 124200, gstCents: 0, totalCents: 124200 });
@@ -292,6 +295,7 @@ describe('clubs and batches in the database', () => {
   it('the invoice email goes to the billing contact, replies to attila@, and its private link opens the invoice', async () => {
     const club = await setup();
     const b = await createBatch(t.db, { clubId: club.id, collectedOn: '2026-11-02', paddleCount: 2, notes: null, now: t.clock.now });
+    await dropPickupEmails(t);
     await invoiceBatch(deps(), { reference: b.reference, unchangedCount: 0 });
     const sent: EmailMessage[] = [];
     const sender: EmailSender = { name: 'fake', send: async (m) => (sent.push(m), { id: `e${sent.length}` }) };
@@ -348,6 +352,7 @@ describe('club batches: all-or-nothing, GST end to end, settings and email edge 
     t.clock.now = new Date('2026-11-04T01:00:00Z');
     const club = await createClub(t.db, input, { isProduction: false, now: t.clock.now });
     const batch = await createBatch(t.db, { clubId: club.id, collectedOn: '2026-11-02', paddleCount: 4, notes: null, now: t.clock.now });
+    await dropPickupEmails(t);
     return { club, batch };
   };
   const deps = (over: Partial<Parameters<typeof invoiceBatch>[0]> = {}) => ({

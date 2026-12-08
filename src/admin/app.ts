@@ -54,10 +54,11 @@ import { addNote, listOrders, loadOrder, MAX_NOTE, outboxRow, photoPath } from '
 import { adminGuard, type AdminIdentity } from './guard.js';
 import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type Flash, type PageContext } from './pages.js';
 import { ADMIN_CSS } from './style.js';
-import { batchesPage, batchPage, clubPage, clubsPage } from './club-pages.js';
+import { ADMIN_JS } from './script.js';
+import { batchesPage, batchPage, clubPage, clubsPage, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
-import { agreementsOfClub, recordAcceptance, sendAgreement } from '../clubs/agreements.js';
-import { linkEvents, sendClubLink } from '../clubs/link.js';
+import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
+import { linkEvents, linkRequestCounts, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
 import {
@@ -97,9 +98,12 @@ type Env = { Variables: { admin: AdminIdentity } };
 const nodePeer = (c: Context): string =>
   (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? '';
 
-/** The admin's CSP: no scripts at all, styles and images from itself only, never framed. */
+/**
+ * The admin's CSP: scripts, styles and images from itself only (SCRUM-111: one script, /admin/admin.js,
+ * for the Clubs list's "All clubs" box; never inline), never framed.
+ */
 export const ADMIN_CSP =
-  "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** Status flash messages carried across the redirect after a POST (fixed texts only). */
 const DONE: Record<string, string> = {
@@ -145,6 +149,24 @@ export function parseAmount(value: string): number | undefined {
   return Number(whole) * 100 + Number(frac.padEnd(2, '0'));
 }
 
+/**
+ * SCRUM-111: the summary after "Send latest agreement", rebuilt from the redirect's query (counts,
+ * club ids and fixed reason codes only), so a reload never sends again. Names come from the database.
+ */
+function bulkFlash(c: Context<Env>, clubs: readonly Club[]): Flash | undefined {
+  if (c.req.query('done') !== 'agreements') return undefined;
+  const sent = Number(c.req.query('sent'));
+  const label = c.req.query('v') ?? '';
+  if (!Number.isInteger(sent) || sent < 0 || !/^[\w.]{1,10}$/.test(label)) return undefined;
+  const skipped = (c.req.queries('skip') ?? []).flatMap((s) => {
+    const [id, why] = s.split('.') as [string, string | undefined];
+    const club = clubs.find((x) => x.id === id);
+    return club && why && Object.hasOwn(BULK_SKIP_REASONS, why) ? [`${club.name} (${BULK_SKIP_REASONS[why as BulkSkip]})`] : [];
+  });
+  const head = sent === 0 ? `Agreement ${label} wasn’t sent to any club.` : `Agreement ${label} is queued to ${sent === 1 ? '1 club' : `${sent} clubs`}: the emails go out within a minute.`;
+  return { kind: skipped.length ? 'warn' : 'done', text: skipped.length ? `${head} Skipped: ${skipped.join('; ')}.` : head };
+}
+
 export function createAdminApp(deps: AdminDeps) {
   const now = deps.now ?? (() => new Date());
   const app = new Hono<Env>();
@@ -173,6 +195,10 @@ export function createAdminApp(deps: AdminDeps) {
   app.get('/admin/admin.css', (c) => {
     c.header('Content-Type', 'text/css; charset=utf-8');
     return c.body(ADMIN_CSS);
+  });
+  app.get('/admin/admin.js', (c) => {
+    c.header('Content-Type', 'text/javascript; charset=utf-8');
+    return c.body(ADMIN_JS);
   });
 
   app.get('/admin', (c) => c.redirect('/admin/orders', 302));
@@ -497,7 +523,31 @@ export function createAdminApp(deps: AdminDeps) {
     c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id)), status);
   const seller = deps.seller ?? DEFAULT_SELLER;
 
-  app.get('/admin/clubs', async (c) => c.html(clubsPage(ctx(c), await listClubs(deps.db), flashOf(c))));
+  const clubsExtras = async (): Promise<ClubsPageExtras> => ({
+    standings: await agreementStandings(deps.db),
+    live: liveAgreement(deps.isProduction),
+    linkRequests: await linkRequestCounts(deps.db, now()),
+  });
+  app.get('/admin/clubs', async (c) => {
+    const clubs = await listClubs(deps.db);
+    return c.html(clubsPage(ctx(c), clubs, await clubsExtras(), bulkFlash(c, clubs) ?? flashOf(c)));
+  });
+  // SCRUM-111: the latest agreement to the ticked clubs. Back to the Clubs list with what happened.
+  app.post('/admin/agreements/send', async (c) => {
+    const body = await c.req.parseBody({ all: true });
+    const raw = body.club;
+    const clubIds = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).filter((v): v is string => typeof v === 'string');
+    try {
+      const r = await sendAgreementToClubs(deps.db, { clubIds, isProduction: deps.isProduction, now: now() });
+      log('admin_agreements_sent', { version: r.label, sent: r.sent.length, skipped: r.skipped.length });
+      const q = new URLSearchParams({ done: 'agreements', v: r.label, sent: String(r.sent.length) });
+      for (const k of r.skipped) q.append('skip', `${k.id}.${k.why}`);
+      return c.redirect(`/admin/clubs?${q}`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return c.html(clubsPage(ctx(c), await listClubs(deps.db), await clubsExtras(), { kind: 'error', text: err.message }), 400);
+    }
+  });
   app.post('/admin/clubs', async (c) => {
     const raw = clubForm(await c.req.parseBody());
     try {
@@ -506,7 +556,7 @@ export function createAdminApp(deps: AdminDeps) {
       return c.redirect(`/admin/clubs/${club.id}?done=club_created`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return c.html(clubsPage(ctx(c), await listClubs(deps.db), { kind: 'error', text: err.message }, raw as Partial<Club>), 400);
+      return c.html(clubsPage(ctx(c), await listClubs(deps.db), await clubsExtras(), { kind: 'error', text: err.message }, raw as Partial<Club>), 400);
     }
   });
   app.get('/admin/clubs/:id', async (c) => {

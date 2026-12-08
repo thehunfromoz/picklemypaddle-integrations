@@ -94,7 +94,7 @@ describe('admin access (SCRUM-71)', () => {
     expect((await b.get('/admin/orders')).status).toBe(503);
   });
 
-  it('sends no-store, DENY and a script-free CSP on pages and refusals alike', async () => {
+  it('sends no-store, DENY and a CSP allowing only its own script on pages and refusals alike', async () => {
     t = await makeApp();
     const a = await makeAdmin(t);
     for (const res of [await a.get('/admin/orders'), await a.get('/admin/orders', { Host: ADMIN_HOST })]) {
@@ -103,7 +103,9 @@ describe('admin access (SCRUM-71)', () => {
       const csp = res.headers.get('content-security-policy') ?? '';
       expect(csp).toContain("frame-ancestors 'none'");
       expect(csp).toContain("default-src 'none'");
-      expect(csp).not.toContain('script-src');
+      // SCRUM-111: scripts only from the admin itself (the Clubs list's "All clubs" box); never inline.
+      expect(csp).toMatch(/(^|; )script-src 'self'(;|$)/);
+      expect(csp).not.toMatch(/unsafe-inline|unsafe-eval|\*/);
       expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
     }
   });

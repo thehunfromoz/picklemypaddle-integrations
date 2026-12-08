@@ -4,7 +4,7 @@
  */
 import { BATCH_STATUS_LABELS, effectiveFulfilment, expectedBackBy, postcodeFromAddress, POSTAGE_ALLOWANCE_MIN, isOverdue, MAX_BATCH_PADDLES, MAX_TRACKING, MAX_CLUB_NOTE, type Batch, type BatchEmail, type BatchStatus, type Club, type ClubStatus } from '../clubs/clubs.js';
 import type { AgreementVersion } from '../clubs/agreement-versions.js';
-import { MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type ClubAgreement } from '../clubs/agreements.js';
+import { BULK_AGREEMENT_STATUSES, MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type AgreementStanding, type ClubAgreement } from '../clubs/agreements.js';
 import { MOVES } from '../clubs/leads.js';
 import { FULFILMENT_LABELS } from '../clubs/service-area.js';
 import { meetingText, STATUS_LABELS } from '../clubs/model.js';
@@ -12,7 +12,7 @@ import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment }
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
-import { LINK_EVENT_LABELS, type ClubLinkEvent } from '../clubs/link.js';
+import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 
@@ -21,7 +21,6 @@ const flashBox = (flash?: Flash) =>
   flash ? html`<p class="flash ${flash.kind}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${flash.text}</p>` : '';
 const testBadge = (isTest: boolean) => (isTest ? html` <span class="badge test">TEST</span>` : '');
 const clubBadge = (c: Club) => html`<span class="badge${c.status === 'lead' || c.status === 'meeting' || c.status === 'agreement_sent' ? ' due' : ''}">${STATUS_LABELS[c.status]}</span>`;
-const isCustomer = (c: Club) => c.status === 'active' || c.status === 'inactive';
 
 const BATCH_BADGE: Record<BatchStatus, string> = { collected: 'due', returned: '', invoiced: 'due', paid: '', cancelled: '' };
 /** A paid batch that hasn't gone back yet is still the admin's to do (SCRUM-102: the club pays before its batch is returned). */
@@ -57,14 +56,51 @@ function batchRows(batches: Batch[], withClub: boolean, today: string): Html {
   )}</tbody></table>`;
 }
 
-export function clubsPage(ctx: PageContext, clubs: (Club & { openBatches: number })[], flash?: Flash, form?: Partial<Club>): string {
-  const leads = clubs.filter((c) => !isCustomer(c));
-  const customers = clubs.filter(isCustomer);
+export interface ClubsPageExtras {
+  /** SCRUM-111: each club's agreement standing, by club id. */
+  standings: Map<string, AgreementStanding>;
+  /** The version "Send latest agreement" sends; null when none is approved (production). */
+  live: AgreementVersion | null;
+  /** SCRUM-111: "Email me my club link" requests, per day, today first. */
+  linkRequests: LinkRequestDay[];
+}
+
+const isCustomer = (c: Club) => c.status === 'active' || c.status === 'inactive';
+const isPipeline = (c: Club) => c.status === 'lead' || c.status === 'meeting';
+
+function agreementCells(c: Club, st: AgreementStanding | undefined): Html {
+  const accepted = st?.accepted ? html`${st.accepted.label} <span class="small">recorded ${calendarDay(st.accepted.acceptedOn)}</span>` : html`<span class="small">None</span>`;
+  const awaiting = st?.awaiting ? html`${st.awaiting.label} <span class="small">sent ${calendarDay(sydneyDate(st.awaiting.sentAt))}, no reply yet</span>` : '—';
+  return html`<td>${accepted}</td><td>${awaiting}</td>`;
+}
+
+/** "Mon 7 Dec" for a YYYY-MM-DD calendar date. */
+const weekDay = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
+  return new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))).replace(',', '');
+};
+
+/** SCRUM-111 E: "Email me my club link" by day. Counts only: never an address. */
+function linkRequestsSection(days: LinkRequestDay[]): Html {
+  return html`<h2>“Email me my club link”: last ${LINK_REQUEST_DAYS} days</h2>
+<p class="small">How many requests came from the club page each day, by what happened. Only the counts are kept: never an address. A run of “No club matched” or “Refused by the limit” is worth a look.</p>
+<table class="list" data-testid="link-requests">
+<thead><tr><th scope="col">Day</th>${LINK_REQUEST_OUTCOMES.map((o) => html`<th scope="col" class="num">${LINK_REQUEST_OUTCOME_LABELS[o]}</th>`)}</tr></thead>
+<tbody>${days.map((d) => html`<tr><td>${weekDay(d.day)}</td>${LINK_REQUEST_OUTCOMES.map((o) => html`<td class="num">${d[o] || '·'}</td>`)}</tr>`)}</tbody>
+</table>`;
+}
+
+export function clubsPage(ctx: PageContext, clubs: (Club & { openBatches: number })[], extras: ClubsPageExtras, flash?: Flash, form?: Partial<Club>): string {
+  const leads = clubs.filter(isPipeline);
+  const customers = clubs.filter((c) => !isPipeline(c));
+  const { standings, live } = extras;
+  // Can be ticked: Active or Agreement sent, and not yet accepted the latest version (decided 8 Dec 2026).
+  const tickable = (c: Club) => !!live && BULK_AGREEMENT_STATUSES.includes(c.status) && (standings.get(c.id)?.accepted?.version ?? 0) < live.version;
+  const anyTickable = customers.some(tickable);
   return layout(
     ctx,
     'Clubs',
-    html`<p><a href="/admin/orders">← Orders</a> · <a href="/admin/batches">Open batches</a></p>
-${flashBox(flash)}
+    html`${flashBox(flash)}
 <h1>Clubs</h1>
 <p class="small">Clubs keep their members’ details: only the club’s name and billing details are held here. Clubs never get discount codes.</p>
 <h2>Leads and pipeline</h2>
@@ -80,11 +116,25 @@ ${
 <h2>Clubs</h2>
 ${
   customers.length
-    ? html`<ul class="orders">${customers.map(
-        (c) => html`<li><a href="/admin/clubs/${c.id}"><span><span class="ref">${c.name}</span>${testBadge(c.isTest)} <span class="small">${c.billingName} · ${
-          c.openBatches === 1 ? '1 open batch' : `${c.openBatches} open batches`
-        }</span></span>${clubBadge(c)}</a></li>`,
-      )}</ul>`
+    ? html`<form method="post" action="/admin/agreements/send" id="agreement-send" autocomplete="off">
+${csrfField(ctx)}
+<p class="small">${
+        live
+          ? html`Latest club agreement: <strong>${live.label}</strong> (dated ${calendarDay(live.dated)}). Tick the clubs to send it to; clubs that have already accepted it can’t be ticked. Sending doesn’t change a club’s status.`
+          : html`There’s no approved club agreement to send yet.`
+      }</p>
+<table class="list clubs">
+<thead><tr><th scope="col" class="tick">${
+        anyTickable ? html`<label class="tick"><input type="checkbox" id="all-clubs" data-testid="all-clubs"><span>All clubs</span></label>` : ''
+      }</th><th scope="col">Club</th><th scope="col">Status</th><th scope="col">Agreement accepted</th><th scope="col">Newer version sent</th><th scope="col" class="num">Open batches</th></tr></thead>
+<tbody>${customers.map(
+        (c) => html`<tr><td class="tick">${
+          tickable(c) ? html`<input type="checkbox" name="club" value="${c.id}" aria-label="Send the agreement to ${c.name}" data-testid="club-tick">` : ''
+        }</td><td><a href="/admin/clubs/${c.id}"><span class="ref">${c.name}</span></a>${testBadge(c.isTest)}${c.billingName ? html`<br><span class="small">${c.billingName}</span>` : ''}</td><td>${clubBadge(c)}</td>${agreementCells(c, standings.get(c.id))}<td class="num">${c.openBatches}</td></tr>`,
+      )}</tbody>
+</table>
+${anyTickable && live ? html`<p><button type="submit" data-testid="send-agreements">Send agreement ${live.label} to the ticked clubs</button></p>` : ''}
+</form>`
     : html`<p class="empty">No clubs yet.</p>`
 }
 <details class="action"${form ? html` open` : ''}><summary>Add a club</summary>
@@ -92,7 +142,8 @@ ${
   ${csrfField(ctx)}
   ${clubFields(form)}
   <button type="submit">Add club</button>
-</form></details>`,
+</form></details>
+${linkRequestsSection(extras.linkRequests)}`,
   );
 }
 
@@ -241,9 +292,10 @@ ${
 <p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person.</p>`
     : html`<p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`
 }
+<h3>Link history</h3>
 ${
   events.length
-    ? html`<ul class="outbox">${events.map((e) => html`<li>${LINK_EVENT_LABELS[e.kind]} <span class="small">${when(e.at)}</span></li>`)}</ul>`
+    ? html`<ul class="outbox" data-testid="link-history">${events.map((e) => html`<li>${LINK_EVENT_LABELS[e.kind]} <span class="small">${when(e.at)}</span></li>`)}</ul>`
     : html`<p class="empty">No link sent yet.</p>`
 }`;
 }

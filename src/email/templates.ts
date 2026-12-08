@@ -120,7 +120,9 @@ export interface TemplateContext {
     unchanged: number;
   };
   /** SCRUM-95: the club's private page, and why this email went (sent or replaced from admin, asked for, or the welcome on accepting). */
-  clubLink?: { url: string; reason: 'sent' | 'replaced' | 'requested' | 'welcome' };
+  clubLink?: { url: string; reason: 'sent' | 'replaced' | 'requested' | 'welcome' | 'batch' };
+  /** SCRUM-111: the batch just picked up or received, for the club's record that we have the paddles. */
+  batchReceived?: { reference: string; method: 'pickup' | 'post'; paddles: number; on: string; turnaroundDays: number; expectedBackBy: string | null };
   /** SCRUM-93 alert: the club was already on file, so this is a second enquiry. */
   duplicate?: boolean;
   /** SCRUM-85: a club invoice, from its frozen snapshot, and its private page (view, print, pay by card). */
@@ -500,7 +502,26 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       // SCRUM-95: the club's private page. Sent from admin, asked for again, or with the welcome on accepting.
       const club = need(ctx, 'club', name);
       const link = need(ctx, 'clubLink', name);
-      const intro: Record<typeof link.reason, string> = {
+      if (link.reason === 'batch') {
+        // SCRUM-111: a batch picked up or received. The email is the club's receipt for the paddles.
+        const b = need(ctx, 'batchReceived', name);
+        const paddles = `${b.paddles} ${plural(b.paddles, 'paddle', 'paddles')}`;
+        const got = b.method === 'post' ? `received ${paddles} from ${club.name} by post on ${longDate(b.on)}` : `picked up ${paddles} from ${club.name} on ${longDate(b.on)}`;
+        return {
+          customer: true,
+          subject: `Batch ${b.reference}: we’ve ${b.method === 'post' ? 'received' : 'picked up'} your ${paddles}`,
+          blocks: [
+            { p: `Hi ${need(ctx, 'firstName', name)},` },
+            { p: `This confirms we’ve ${got}. They’re batch ${b.reference}, and they’re with us until they come back to you.` },
+            ...(b.expectedBackBy ? [{ p: `Expect them back by ${longDate(b.expectedBackBy)} (${b.turnaroundDays} business days).` }] : []),
+            { p: 'Your club page shows the batch as it goes along, and its invoice once the paddles are re-gritted.' },
+            { button: { label: 'Open your club page', url: link.url } },
+            { small: 'The link is private to your club: anyone who has it can see your batches and invoices, so please keep it within your committee.' },
+            { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
+          ],
+        };
+      }
+      const intro: Record<Exclude<typeof link.reason, 'batch'>, string> = {
         welcome: `Thanks for accepting our club agreement: ${club.name} is all set up with us.`,
         sent: `Here is the private page for ${club.name}.`,
         replaced: `Here is a new link to the private page for ${club.name}. It replaces the earlier one, which no longer works.`,

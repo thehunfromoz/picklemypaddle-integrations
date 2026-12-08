@@ -535,6 +535,19 @@ export function paidLine(v: DocumentView): string | null {
   return `Paid in full by ${v.paid.method} on ${documentDate(v.paid.on)}.`;
 }
 
+/** Notes that only tell an unpaid invoice how and when to pay (club invoices, SCRUM-102). */
+const PAYMENT_NOTE = /^(Payment is due |How to pay: |Payment is in full )/;
+export const THANK_YOU_NOTE = 'Thank you for your business.';
+
+/**
+ * SCRUM-111: the notes as shown. Once an invoice is paid in full, its "how and when to pay" notes are
+ * left out and a thank-you shown instead. The stored snapshot is never changed.
+ */
+export function shownNotes(v: DocumentView): string[] {
+  if (!v.paid || v.snapshot.kind !== 'invoice') return v.snapshot.notes; // receipts and credit notes as issued
+  return [...v.snapshot.notes.filter((n) => !PAYMENT_NOTE.test(n)), THANK_YOU_NOTE];
+}
+
 export { money as documentMoney };
 
 /** SCRUM-85: a club invoice's private link stays valid this long after the email that carried it. */

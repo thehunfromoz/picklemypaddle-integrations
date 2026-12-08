@@ -11,6 +11,7 @@ import {
   documentMoney,
   KIND_TITLE,
   paidLine,
+  shownNotes,
   type DocumentSummary,
   type DocumentView,
 } from '../documents/documents.js';
@@ -64,7 +65,7 @@ ${s.test ? html`<p class="doc-test">TEST DOCUMENT from the staging site: not a r
   </tfoot>
 </table>
 ${paid ? html`<p class="doc-paid">${paid}</p>` : ''}
-${s.notes.map((n) => html`<p class="small">${n}</p>`)}
+${shownNotes(v).map((n) => html`<p class="small">${n}</p>`)}
 </article>`;
 }
 

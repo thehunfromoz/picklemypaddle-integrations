@@ -30,6 +30,8 @@ async function invoiced(paddles = 5, opts: { stripe?: boolean } = {}) {
   t.clock.now = new Date('2026-11-04T01:00:00Z');
   const club = await createClub(t.db, { name: 'Inner West PC', billingName: 'Jo Treasurer', billingEmail: BILLING, billingAddress: '1 Court St', abn: null, notes: null }, { isProduction: false, now: t.clock.now });
   const batch = await createBatch(t.db, { clubId: club.id, collectedOn: '2026-11-02', paddleCount: paddles, notes: null, now: t.clock.now });
+  // SCRUM-111's pickup email (covered in club-link.test.ts) is set aside: these tests are about the invoice email.
+  await t.db.query("DELETE FROM outbox WHERE template = 'club_link'");
   await invoiceBatch({ db: t.db, seller, isProduction: false, now: t.clock.now, payByCard: !!opts.stripe }, { reference: batch.reference, unchangedCount: 0 });
   const b = (await findBatch(t.db, batch.reference))!;
   return { batch: b, invoiceId: b.invoice!.id, number: b.invoice!.number };
