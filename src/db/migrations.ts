@@ -785,6 +785,24 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 26,
+    name: 'club link request log',
+    sql: `
+      -- SCRUM-114 (decided 8 Dec 2026): the newest 20 "Email me my club link" requests of each Sydney
+      -- day, with the address as typed, so Attila can see who tried. Older ones that day are deleted
+      -- as new ones come (at most 280 rows over 14 days); the nightly job drops days past 14. No IP.
+      CREATE TABLE club_link_requests (
+        id       bigserial PRIMARY KEY,
+        at       timestamptz NOT NULL,
+        day      date NOT NULL,
+        email    text NOT NULL CHECK (length(email) <= 254),
+        outcome  text NOT NULL CHECK (outcome IN ('emailed', 'unmatched', 'limited', 'invalid')),
+        clubs    text
+      );
+      CREATE INDEX club_link_requests_day_idx ON club_link_requests (day, at DESC, id DESC);
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

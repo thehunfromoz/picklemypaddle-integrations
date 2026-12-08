@@ -116,4 +116,8 @@ article.doc { overflow-wrap: anywhere; }
   body, main { background: #fff; margin: 0; padding: 0; }
   article.doc { border: 0; padding: 0; max-width: none; }
 }
+/* SCRUM-114: the link-request counters sit behind one line. */
+details.link-requests { margin: 1.5rem 0; }
+details.link-requests > summary { cursor: pointer; }
+details.link-requests > summary h2 { display: inline; font-size: 1.1rem; }
 `;

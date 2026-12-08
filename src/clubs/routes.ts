@@ -25,7 +25,7 @@ import { invoiceBalance, invoiceForToken, paymentsOfInvoice, startClubPayment, M
 import { checkFormToken, checkLimit, clientIp, hashKey, issueFormToken, recordEvent, type AbuseKeys, type Limit, type TrustedProxies } from '../orders/abuse.js';
 import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
-import { clubPageForToken, countLinkRequest, requestClubLink, trackClubLinkRequest } from './link.js';
+import { clubPageForToken, recordLinkRequest, requestClubLink, trackClubLinkRequest } from './link.js';
 import { log, logError } from '../log.js';
 
 export interface ClubRouteDeps {
@@ -128,7 +128,7 @@ export function clubRoutes(deps: ClubRouteDeps) {
     const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
     const email = typeof body?.email === 'string' ? body.email.trim() : '';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-      await countLinkRequest(deps.db, 'invalid', at);
+      await recordLinkRequest(deps.db, { outcome: 'invalid', at, email }); // SCRUM-114: as typed, cut to 254
       return c.json({ errors: { email: 'Enter a valid email address.' } }, 400);
     }
     const ipKey = hashKey(deps.keys.pepper, await clientIp(peer(c), c.req.header('x-forwarded-for'), deps.trusted));
@@ -137,7 +137,7 @@ export function clubRoutes(deps: ClubRouteDeps) {
       const r = await checkLimit(deps.db, lim, key, at);
       if (!r.ok) {
         log('rate_limited', { bucket: lim.bucket, key: key.slice(0, 12) });
-        await countLinkRequest(deps.db, 'limited', at);
+        await recordLinkRequest(deps.db, { outcome: 'limited', at, email });
         c.header('Retry-After', String(r.retryAfterSeconds));
         return c.json({ error: 'rate_limited', message: RATE_MESSAGE, retryAfter: r.retryAfterSeconds }, 429);
       }
