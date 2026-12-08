@@ -289,7 +289,7 @@ export function mapClub(c: ClubForCrm, opts: ClubMapOptions = {}): { company: Cr
  * Club batches' stages. The free CRM has one deal pipeline, so they sit after the order stages in
  * the same pipeline, prefixed "Club batch:" (with a paid HubSpot plan they could move to their own).
  */
-/** SCRUM-96: a box still on its way ('expected') isn't a deal yet; it is mirrored once it arrives. */
+/** SCRUM-96: a box still on its way ('expected') isn't a deal yet; it is mirrored once it arrives (a rejected one, never). */
 export type MirroredBatchStatus = Exclude<BatchStatus, 'expected'>;
 export const CLUB_STAGES: Readonly<Record<MirroredBatchStatus, { label: string; probability: number }>> = {
   collected: { label: 'Club batch: collected', probability: 0.5 },

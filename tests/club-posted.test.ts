@@ -19,7 +19,7 @@ import { acceptPickup, cancelPickup, collectPickup, findPickup } from '../src/cl
 import { confirmArrival, MAX_EXPECTED_BOXES, rejectPostedBox, validatePosted } from '../src/clubs/posted.js';
 import { CLUB_STAGES } from '../src/crm/crm.js';
 import { applySetup, hubspotAdapter, hubspotClient, planSetup, portalIdOf } from '../src/crm/hubspot.js';
-import { processCrm } from '../src/crm/sync.js';
+import { enqueueClubCrmSync, processCrm } from '../src/crm/sync.js';
 import { DEFAULT_SELLER } from '../src/documents/documents.js';
 import { processOutbox } from '../src/email/outbox.js';
 import { ALERT_TO, type EmailMessage } from '../src/email/sender.js';
@@ -159,8 +159,19 @@ describe('"I’ve posted a box"', () => {
     expect(sent[0]!.text).toContain('TEST BOX');
     expect(sent[0]!.text).toContain('please check the tracking');
     expect(sent[0]!.text).toContain('a box of 9 paddles on Monday 7 December 2026');
+    // Each contact is greeted by their own name.
+    expect(sent.find((m) => m.to === BILLING)!.text).toContain('Hi Jo,');
+    expect(sent.find((m) => m.to === CONTACT)!.text).toContain('Hi Sam,');
     expect((await pageOf(token)).batches).toEqual([]);
     await expect(rejectPostedBox(t.db, { reference, reason: 'again', now: t.clock.now })).rejects.toMatchObject({ code: 'not_expected' });
+  });
+
+  it('an inactive club’s box can’t be confirmed as arrived (reject it, or reactivate the club)', async () => {
+    const { club: c, token } = await club();
+    const reference = await refOf(await post(token));
+    await t.db.query(`UPDATE clubs SET status = 'inactive' WHERE id = $1`, [c.id]);
+    await expect(confirmArrival(t.db, { reference, arrivedOn: TODAY, paddleCount: 9, turnaroundDays: 10, returnLabel: false, now: t.clock.now })).rejects.toMatchObject({ code: 'club_inactive' });
+    await rejectPostedBox(t.db, { reference, reason: 'The club has stopped.', now: t.clock.now });
   });
 
   it('an Expected box can’t be invoiced, returned or cancelled as a batch until it has arrived', async () => {
@@ -285,5 +296,12 @@ describe('admin: Orders page, batch page, HubSpot', () => {
     await processCrm(deps);
     expect(hs.deals.size).toBe(1);
     expect(CLUB_STAGES).not.toHaveProperty('expected');
+    // A rejected box never becomes a deal, even when the club syncs again later.
+    const rejected = await refOf(await post(token));
+    await rejectPostedBox(t.db, { reference: rejected, reason: 'Never came.', now: t.clock.now });
+    await t.db.query(`UPDATE clubs SET name = 'Inner West Pickleball' WHERE status = 'active'`);
+    await enqueueClubCrmSync(t.db, (await findBatch(t.db, rejected))!.clubId, t.clock.now);
+    await processCrm(deps);
+    expect(hs.deals.size).toBe(1);
   });
 });

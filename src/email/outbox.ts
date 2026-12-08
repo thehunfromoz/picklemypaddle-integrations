@@ -612,7 +612,7 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   const ctx: TemplateContext = {
     test: !settings.isProduction,
     siteUrl: settings.siteUrl,
-    firstName: firstName(((clubLink || pickup) && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
+    firstName: firstName(((clubLink || pickup || batchReceived) && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
     club: { name: club.name },
     enquiry: !agreement && !clubLink && !pickup && !batchReceived,
     pickup,

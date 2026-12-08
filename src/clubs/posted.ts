@@ -133,8 +133,13 @@ export async function confirmArrival(
     throw new ClubError('turnaround_invalid', `The turnaround is a whole number of business days, ${TURNAROUND_MIN} to ${TURNAROUND_MAX}.`);
   }
   await db.tx(async (q) => {
-    const { rows: b } = await q.query<{ posted_on: string | null; status: string }>('SELECT posted_on::text AS posted_on, status FROM batches WHERE reference = $1 FOR UPDATE', [args.reference]);
+    const { rows: b } = await q.query<{ posted_on: string | null; status: string; club_status: string }>(
+      'SELECT b.posted_on::text AS posted_on, b.status, c.status AS club_status FROM batches b JOIN clubs c ON c.id = b.club_id WHERE b.reference = $1 FOR UPDATE OF b',
+      [args.reference],
+    );
     if (!b[0]) throw new ClubError('no_batch', 'No such batch.');
+    // As for recording a batch: an inactive club's box is rejected (or the club reactivated) instead.
+    if (b[0].club_status !== 'active') throw new ClubError('club_inactive', 'This club isn’t active: reactivate it, or reject the box.');
     if (b[0].status !== 'expected') throw new ClubError('not_expected', 'Only a box still on its way can be confirmed as arrived.');
     if (b[0].posted_on && args.arrivedOn < b[0].posted_on) throw new ClubError('before_posting', 'The arrival date can’t be before the day the club posted it.');
     const { rows } = await q.query<{ id: string; club_id: string }>(
