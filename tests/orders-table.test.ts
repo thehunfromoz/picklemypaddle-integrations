@@ -108,7 +108,22 @@ describe('AC2: batches under the status filters', () => {
     expect(waiting).toContain(paid.reference);
     expect(waiting).not.toContain(back.reference);
     expect(waiting).toMatch(new RegExp(`${paid.reference}[\\s\\S]*?To take back`));
-    expect((await listBatchesForOrders(t.db, 'paid', t.clock.now)).map((x) => x.reference).sort()).toEqual([paid.reference, back.reference].sort());
+    // A batch paid after it came back (the flow before SCRUM-102) is finished: Completed, not Paid.
+    expect((await listBatchesForOrders(t.db, 'paid', t.clock.now)).map((x) => x.reference)).toEqual([paid.reference]);
+    expect((await listBatchesForOrders(t.db, 'completed', t.clock.now)).map((x) => x.reference)).toEqual([back.reference]);
+  });
+
+  it('lists a returned batch under Completed and a cancelled one under Withdrawn, on the page', async () => {
+    const a = await setup();
+    const c = await club('Newtown Picklers');
+    const returned = await batch(c.id);
+    const cancelled = await batch(c.id);
+    await t.db.query(`UPDATE batches SET status = 'returned', returned_on = '2026-12-08' WHERE reference = $1`, [returned.reference]);
+    await t.db.query(`UPDATE batches SET status = 'cancelled' WHERE reference = $1`, [cancelled.reference]);
+    expect(refs(await page(a, '?status=completed'))).toEqual([returned.reference]);
+    expect(refs(await page(a, '?status=withdrawn'))).toEqual([cancelled.reference]);
+    expect(refs(await page(a))).toEqual([]);
+    expect(await page(a, '?status=completed')).toMatch(/<span class="badge">Returned<\/span>/);
   });
 });
 
@@ -169,6 +184,9 @@ describe('AC5: paging', () => {
     const two = await page(a, '?status=all&page=2');
     expect(refs(two)).toHaveLength(2);
     expect(new Set([...refs(one), ...refs(two)]).size).toBe(12);
+    expect(two).toContain('href="/admin/orders?status=all">Previous</a>');
+    expect(two).not.toContain('>Next</a>');
+    expect(refs(await page(a, '?status=all&page=9'))).toEqual(refs(two)); // past the end: the last page
     expect(refs(await page(a, '?status=all&size=25'))).toHaveLength(12);
     expect(await page(a, '?status=all&size=25')).toContain('<option value="25" selected>');
   });

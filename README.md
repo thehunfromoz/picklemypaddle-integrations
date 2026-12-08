@@ -647,7 +647,8 @@ members' details, so only the club's name and billing details are held here.
 - A batch counts under the closest order status in the status filters: Collected → In queue,
   Invoiced → Accepted, Paid → Paid, Returned → Completed, Cancelled → Withdrawn. "Waiting on you" also
   lists Collected batches (to re-grit) and Paid batches not yet back ("To take back"). The Status column
-  shows the batch's own status.
+  shows the batch's own status. A batch paid after it came back (the flow before SCRUM-102) counts
+  under Completed.
 - Columns: Type, Reference, Customer or club, Paddles, Status, Created, Last action (the last status
   change), Flags. Newest first by default; every column heading sorts, and again reverses.
 - 10 rows a page by default (25, 50 or 100), with page links. The warning lines count every order under

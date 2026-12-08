@@ -17,6 +17,13 @@ export const BATCH_UNDER: Record<BatchStatus, OrderStatus> = {
   cancelled: 'withdrawn',
 };
 
+/**
+ * The order status a batch counts under. A batch paid after it came back (the flow before SCRUM-102,
+ * which kept its return date and stays Paid) is finished, so it counts under Completed.
+ */
+export const batchUnder = (b: { status: BatchStatus; returnedOn: string | null }): OrderStatus =>
+  b.status === 'paid' && b.returnedOn !== null ? 'completed' : BATCH_UNDER[b.status];
+
 export interface ListedBatch {
   reference: string;
   clubName: string;
@@ -25,6 +32,7 @@ export interface ListedBatch {
   createdAt: Date;
   statusChangedAt: Date;
   paddles: number;
+  returnedOn: string | null;
   /** Paid and not back yet: waiting on Attila to return it. */
   awaitingReturn: boolean;
   /** Invoiced, past its due date, with something still owing. */
