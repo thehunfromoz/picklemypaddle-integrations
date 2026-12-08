@@ -10,6 +10,7 @@ import { serve } from '@hono/node-server';
 import { createAdminApp } from '../../src/admin/app.js';
 import { serviceSecret, TrustedProxies } from '../../src/orders/abuse.js';
 import { createLead, moveClub } from '../../src/clubs/leads.js';
+import { createClub } from '../../src/clubs/clubs.js';
 import { makeApp, orderForm, post } from '../helpers/app.js';
 import { fakeStripe } from '../helpers/fake-stripe.js';
 import { applySession, startPayment } from '../../src/payments/payments.js';
@@ -40,6 +41,20 @@ for (const project of ['desktop', 'phone']) {
   );
   await moveClub(t.db, clubId, 'meeting', new Date());
   await t.db.query(`UPDATE clubs SET billing_name = 'Jo Treasurer', billing_email = 'jo@test.picklemypaddle.com', billing_address = '1 Court St' WHERE id = $1`, [clubId]);
+}
+// SCRUM-96: an Active club per browser project with a pickup request waiting (PMPR-DESKT, PMPR-PHANE).
+for (const [project, reference] of [['desktop', 'PMPR-DESKT'], ['phone', 'PMPR-PHANE']] as const) {
+  const club = await createClub(
+    t.db,
+    { name: `E2E Pickup ${project}`, billingName: 'Jo Treasurer', billingEmail: 'jo@test.picklemypaddle.com', billingAddress: '1 Court St', abn: null, notes: null },
+    { isProduction: false, now: new Date() },
+  );
+  const soon = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+  await t.db.query(
+    `INSERT INTO club_requests (reference, club_id, status, paddle_estimate, preferred_days, windows, note, requested_at, updated_at)
+     VALUES ($1, $2, 'requested', 12, ARRAY[$3]::date[], ARRAY['morning']::text[], 'Courts 3 and 4', now(), now())`,
+    [reference, club.id, soon],
+  );
 }
 // SCRUM-93: one lead per browser project (desktop, phone) for the pipeline walk-through.
 for (const project of ['desktop', 'phone']) {

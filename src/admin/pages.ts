@@ -32,6 +32,7 @@ export interface PageContext {
 /** SCRUM-111: the admin's menu, behind ☰ (a details element: no script needed). */
 export const ADMIN_MENU: readonly (readonly [string, string])[] = [
   ['/admin/orders', 'Orders'],
+  ['/admin/pickups', 'Pickups'],
   ['/admin/batches', 'Open batches'],
   ['/admin/clubs', 'Clubs'],
   ['/admin/codes', 'Discount codes'],

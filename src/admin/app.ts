@@ -56,6 +56,8 @@ import { parseListQuery } from './order-list.js';
 import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type Flash, type PageContext } from './pages.js';
 import { ADMIN_CSS } from './style.js';
 import { ADMIN_JS } from './script.js';
+import { pickupPage, pickupsPage } from './pickup-pages.js';
+import { acceptPickup, cancelPickup, findPickup, hasOverdueInvoice, openPickups, pickupsOfClub, rejectPickup } from '../clubs/pickups.js';
 import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
@@ -142,6 +144,9 @@ const DONE: Record<string, string> = {
   batch_noted: 'Notes saved.',
   payment_recorded: 'Payment recorded.',
   payment_paid: 'Payment recorded: the invoice is paid in full and the batch is Paid.',
+  pickup_accepted: 'Accepted: the club’s contacts are emailed within a minute.',
+  pickup_rejected: 'Rejected: the club’s contacts are emailed within a minute.',
+  pickup_cancelled: 'Cancelled: the club’s contacts are emailed within a minute.',
 };
 
 /** "60", "60.5", "60.50" → cents. Anything else → undefined (bad input). */
@@ -525,7 +530,7 @@ export function createAdminApp(deps: AdminDeps) {
     notes: field(body, 'notes') ?? null,
   });
   const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: Partial<Club>) =>
-    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id)), status);
+    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id), await pickupsOfClub(deps.db, club.id)), status);
   const seller = deps.seller ?? DEFAULT_SELLER;
 
   const clubsExtras = async (): Promise<ClubsPageExtras> => ({
@@ -533,6 +538,36 @@ export function createAdminApp(deps: AdminDeps) {
     live: liveAgreement(deps.isProduction),
     linkRequests: await linkRequestCounts(deps.db, now()),
   });
+  // SCRUM-96: pickup requests, and the answers to them.
+  app.get('/admin/pickups', async (c) => c.html(pickupsPage(ctx(c), await openPickups(deps.db))));
+  const pickupPageFor = async (c: Context<Env>, reference: string, flash?: Flash, status: 200 | 400 = 200) => {
+    const p = await findPickup(deps.db, reference);
+    if (!p) return c.html(notFoundPage(ctx(c), 'No such pickup request.'), 404);
+    const today = sydneyDate(now());
+    return c.html(pickupPage(ctx(c), p, { today, overdueInvoice: p.status === 'requested' && (await hasOverdueInvoice(deps.db, p.clubId, today)) }, flash), status);
+  };
+  app.get('/admin/pickups/:ref', async (c) => pickupPageFor(c, c.req.param('ref'), flashOf(c)));
+  const pickupAction = (path: string, done: string, act: (reference: string, body: Record<string, unknown>) => Promise<void>) =>
+    app.post(`/admin/pickups/:ref/${path}`, async (c) => {
+      const reference = c.req.param('ref');
+      if (!(await findPickup(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such pickup request.'), 404);
+      const body = await c.req.parseBody();
+      try {
+        await act(reference, body);
+        log(`admin_pickup_${path}`, { reference });
+        return c.redirect(`/admin/pickups/${reference}?done=${done}`, 303);
+      } catch (err) {
+        if (!(err instanceof ClubError)) throw err;
+        return pickupPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+      }
+    });
+  pickupAction('accept', 'pickup_accepted', (reference, body) => {
+    const t = parseTurnaround(field(body, 'turnaround') ?? '');
+    return acceptPickup(deps.db, { reference, pickupOn: field(body, 'pickupOn') ?? '', window: field(body, 'window') ?? '', turnaroundDays: t ?? NaN, now: now() });
+  });
+  pickupAction('reject', 'pickup_rejected', (reference, body) => rejectPickup(deps.db, { reference, reason: field(body, 'reason') ?? '', now: now() }));
+  pickupAction('cancel', 'pickup_cancelled', (reference, body) => cancelPickup(deps.db, { reference, reason: field(body, 'reason') ?? null, now: now() }));
+
   // SCRUM-114: one day's logged "Email me my club link" requests: only the days the Clubs page shows
   // (nothing older is kept); anything else, including a date that isn't one, is a 404.
   app.get('/admin/link-requests/:day', async (c) => {

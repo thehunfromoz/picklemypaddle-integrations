@@ -17,6 +17,8 @@ import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } 
 import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_LOG_PER_DAY, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay, type LoggedLinkRequest } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
+import { pickupRows } from './pickup-pages.js';
+import type { PickupRequest } from '../clubs/pickups.js';
 
 const csrfField = (ctx: PageContext) => html`<input type="hidden" name="_csrf" value="${ctx.admin.csrf}">`;
 const flashBox = (flash?: Flash) =>
@@ -334,7 +336,7 @@ ${
 }`;
 }
 
-export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = []): string {
+export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = [], pickups: PickupRequest[] = []): string {
   return layout(
     ctx,
     club.name,
@@ -349,6 +351,8 @@ ${pipelineSection(ctx, club)}
 ${fulfilmentSection(ctx, club)}
 ${agreementSection(ctx, club, agreements, live, today)}
 ${linkSection(ctx, club, linkEvents)}
+${club.status === 'active' || pickups.length ? html`<h2>Pickup requests</h2>
+${pickups.length ? pickupRows(pickups, false) : html`<p class="empty">No pickup requests yet. The club asks from its private page${effectiveFulfilment(club) === 'local' ? '' : ' once Method is local pickup'}.</p>`}` : ''}
 
 <h2>Batches</h2>
 ${batches.length ? batchRows(batches, false, today) : html`<p class="empty">No batches yet.</p>`}

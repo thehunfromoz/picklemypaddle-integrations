@@ -8,6 +8,9 @@
  *   POST /api/clubs/page    { token }          → the club's private page (SCRUM-95): its batches and invoices,
  *                                                { active: false } for a club no longer Active, or 404
  *   POST /api/clubs/link    { email }          → 202, always the same answer: "Email me my club link" (SCRUM-95)
+ *   POST /api/clubs/pickup  { token, paddles, days, windows, note } → 201 { reference } and Attila's alert,
+ *                                                400 { errors }, 409 { error, message } when the club can't ask now,
+ *                                                or 404 (SCRUM-96)
  *   GET  /api/clubs/lead/form                  → { open, formToken } when the "Talk to us" form loads (SCRUM-93)
  *   POST /api/clubs/lead    { …form fields }   → 201 { ok: true } and a lead in admin, or 400 { errors }
  *
@@ -25,7 +28,10 @@ import { invoiceBalance, invoiceForToken, paymentsOfInvoice, startClubPayment, M
 import { checkFormToken, checkLimit, clientIp, hashKey, issueFormToken, recordEvent, type AbuseKeys, type Limit, type TrustedProxies } from '../orders/abuse.js';
 import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
-import { clubPageForToken, recordLinkRequest, requestClubLink, trackClubLinkRequest } from './link.js';
+import { clubForLinkToken, clubPageForToken, recordLinkRequest, requestClubLink, trackClubLinkRequest } from './link.js';
+import { pickupsSection, requestPickup, validatePickup } from './pickups.js';
+import { ClubError } from './clubs.js';
+import { sydneyDate } from '../orders/dates.js';
 import { log, logError } from '../log.js';
 
 export interface ClubRouteDeps {
@@ -57,6 +63,7 @@ const nodePeer = (c: Context): string =>
   (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress ?? '';
 
 const INVALID_LINK = { error: 'invalid_link', message: 'This invoice link isn’t valid. Use the link in the latest invoice email, or reply to it and we’ll send a new one.' };
+const INVALID_CLUB_LINK = { ...INVALID_LINK, message: 'This club link isn’t valid. It may have been replaced: use the link in the latest email, or ask for it again below.' };
 const NOT_SET_UP = { error: 'payments_unavailable', message: 'Card payment isn’t available yet. Please pay by PayID or cash, or email attila@picklemypaddle.com.' };
 const RATE_MESSAGE = 'We’ve received a lot of requests from you recently. Please try again later, or email attila@picklemypaddle.com.';
 
@@ -82,6 +89,8 @@ export function clubRoutes(deps: ClubRouteDeps) {
     return null;
   };
   const small = bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: 'too_large' }, 413) });
+  // A pickup request's note is up to 1000 characters, each up to 4 bytes, with the rest of the form.
+  const pickupBody = bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) });
 
   if (deps.lead) mountLeadRoutes(app, deps, deps.lead, now, peer);
 
@@ -117,7 +126,33 @@ export function clubRoutes(deps: ClubRouteDeps) {
     if (over) return over;
     const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
     const view = await clubPageForToken(deps.db, body?.token, { isProduction: deps.isProduction ?? true, canPayByCard: !!deps.payments });
-    return view ? c.json(view) : c.json({ ...INVALID_LINK, message: 'This club link isn’t valid. It may have been replaced: use the link in the latest email, or ask for it again below.' }, 404);
+    if (!view) return c.json(INVALID_CLUB_LINK, 404);
+    if (!view.active) return c.json(view);
+    // SCRUM-96: the pickups part (the token is checked again: still the same club).
+    const club = await clubForLinkToken(deps.db, body?.token);
+    return c.json({ ...view, pickups: club ? await pickupsSection(deps.db, club.id, at) : null });
+  });
+
+  // SCRUM-96: the club asks for a pickup. Only an Active club with an accepted agreement, set to local
+  // pickup, with fewer than 3 open requests; the rest are told why (the same words the page shows).
+  app.post('/pickup', pickupBody, async (c) => {
+    const at = now();
+    const over = await limited(c, at);
+    if (over) return over;
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown; paddles?: unknown; days?: unknown; windows?: unknown; note?: unknown } | null;
+    const club = await clubForLinkToken(deps.db, body?.token);
+    if (!club) return c.json(INVALID_CLUB_LINK, 404);
+    if (club.status !== 'active') return c.json({ error: 'club_inactive', message: 'This club link is no longer active.' }, 409);
+    const checked = validatePickup({ paddles: body?.paddles, days: body?.days, windows: body?.windows, note: body?.note }, sydneyDate(at));
+    if (!checked.ok) return c.json({ errors: checked.errors }, 400);
+    try {
+      const { reference } = await requestPickup(deps.db, club.id, checked.value, at);
+      log('club_pickup_requested', { reference });
+      return c.json({ reference }, 201);
+    } catch (err) {
+      if (err instanceof ClubError) return c.json({ error: err.code, message: err.message }, 409);
+      throw err;
+    }
   });
 
   // SCRUM-95: "Email me my club link". Whether the address belongs to a club must never show.

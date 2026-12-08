@@ -815,6 +815,39 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE batches ADD CONSTRAINT batches_label_only_by_post CHECK (NOT return_label OR method = 'post');
     `,
   },
+  {
+    version: 28,
+    name: 'club pickup requests',
+    sql: `
+      -- SCRUM-96 (decided 11 Nov, 7 Dec and 8 Dec 2026): a club asks for a pickup from its private link;
+      -- Attila accepts it (date, the window he types, the batch's turnaround), rejects it with a reason,
+      -- or cancels a confirmed one. Recording the collection links the batch it made. Club data only:
+      -- the note is the club's own words, kept with the club like its batches.
+      CREATE TABLE club_requests (
+        id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        reference        text NOT NULL UNIQUE CHECK (reference ~ '^PMPR-[0-9A-Z]{5}$'),
+        club_id          uuid NOT NULL REFERENCES clubs (id),
+        status           text NOT NULL CHECK (status IN ('requested', 'accepted', 'rejected', 'cancelled', 'collected')),
+        paddle_estimate  integer NOT NULL CHECK (paddle_estimate BETWEEN 5 AND 500),
+        preferred_days   date[] NOT NULL CHECK (cardinality(preferred_days) BETWEEN 1 AND 5),
+        windows          text[] NOT NULL CHECK (cardinality(windows) BETWEEN 1 AND 3 AND windows <@ ARRAY['morning', 'afternoon', 'evening']::text[]),
+        note             text CHECK (note IS NULL OR char_length(note) BETWEEN 1 AND 1000),
+        requested_at     timestamptz NOT NULL,
+        pickup_on        date,
+        pickup_window    text CHECK (pickup_window IS NULL OR char_length(pickup_window) BETWEEN 1 AND 60),
+        turnaround_days  integer CHECK (turnaround_days IS NULL OR turnaround_days BETWEEN 1 AND 65),
+        reason           text CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 500),
+        responded_at     timestamptz,
+        batch_id         uuid UNIQUE REFERENCES batches (id),
+        updated_at       timestamptz NOT NULL,
+        CHECK (status NOT IN ('accepted', 'collected') OR (pickup_on IS NOT NULL AND pickup_window IS NOT NULL AND turnaround_days IS NOT NULL)),
+        CHECK (status <> 'rejected' OR reason IS NOT NULL),
+        CHECK ((status = 'collected') = (batch_id IS NOT NULL))
+      );
+      CREATE INDEX club_requests_club_idx ON club_requests (club_id, requested_at DESC);
+      CREATE INDEX club_requests_open_idx ON club_requests (status) WHERE status IN ('requested', 'accepted');
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
