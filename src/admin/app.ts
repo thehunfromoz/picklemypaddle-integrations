@@ -57,7 +57,8 @@ import { detailPage, filterStatuses, listPage, notFoundPage, parseFilter, type F
 import { ADMIN_CSS } from './style.js';
 import { ADMIN_JS } from './script.js';
 import { pickupPage, pickupsPage } from './pickup-pages.js';
-import { acceptPickup, cancelPickup, findPickup, hasOverdueInvoice, openPickups, pickupsOfClub, rejectPickup } from '../clubs/pickups.js';
+import { confirmArrival, rejectPostedBox } from '../clubs/posted.js';
+import { acceptPickup, cancelPickup, collectPickup, findPickup, hasOverdueInvoice, openPickups, pickupsOfClub, rejectPickup } from '../clubs/pickups.js';
 import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
@@ -147,6 +148,8 @@ const DONE: Record<string, string> = {
   pickup_accepted: 'Accepted: the club’s contacts are emailed within a minute.',
   pickup_rejected: 'Rejected: the club’s contacts are emailed within a minute.',
   pickup_cancelled: 'Cancelled: the club’s contacts are emailed within a minute.',
+  box_arrived: 'Arrival confirmed: the batch is Collected, and the club’s contacts are emailed their receipt.',
+  box_rejected: 'Rejected: the batch is cancelled, and the club’s contacts are emailed the reason.',
 };
 
 /** "60", "60.5", "60.50" → cents. Anything else → undefined (bad input). */
@@ -218,7 +221,9 @@ export function createAdminApp(deps: AdminDeps) {
     // SCRUM-113: individual orders and club batches in one table (who-filter, sort, paging, search).
     const orders = await listOrders(deps.db, filterStatuses(filter), now(), { withPaymentProblems: filter === 'waiting' });
     const batches = await listBatchesForOrders(deps.db, filter, now());
-    return c.html(listPage(ctx(c), filter, parseListQuery((n) => c.req.query(n)), orders, batches));
+    // SCRUM-96: pickup requests waiting for an answer are flagged on every Orders view.
+    const toAnswer = (await openPickups(deps.db)).filter((p) => p.status === 'requested').length;
+    return c.html(listPage(ctx(c), filter, parseListQuery((n) => c.req.query(n)), orders, batches, toAnswer));
   });
 
   const showOrder = async (c: Context<Env>, reference: string, flash?: Flash, status: 200 | 400 | 404 | 409 = 200) => {
@@ -566,6 +571,23 @@ export function createAdminApp(deps: AdminDeps) {
     return acceptPickup(deps.db, { reference, pickupOn: field(body, 'pickupOn') ?? '', window: field(body, 'window') ?? '', turnaroundDays: t ?? NaN, now: now() });
   });
   pickupAction('reject', 'pickup_rejected', (reference, body) => rejectPickup(deps.db, { reference, reason: field(body, 'reason') ?? '', now: now() }));
+  // At the visit: the batch, made from the request (its turnaround), and the request closed.
+  app.post('/admin/pickups/:ref/collect', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findPickup(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such pickup request.'), 404);
+    const body = await c.req.parseBody();
+    const count = field(body, 'paddleCount') ?? '';
+    try {
+      const batch = await collectPickup(deps.db, {
+        reference, collectedOn: field(body, 'collectedOn') ?? '', paddleCount: /^\d{1,3}$/.test(count) ? Number(count) : NaN, notes: field(body, 'notes') ?? null, now: now(),
+      });
+      log('admin_pickup_collected', { reference, batch: batch.reference });
+      return c.redirect(`/admin/batches/${batch.reference}?done=batch_created`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return pickupPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
   pickupAction('cancel', 'pickup_cancelled', (reference, body) => cancelPickup(deps.db, { reference, reason: field(body, 'reason') ?? null, now: now() }));
 
   // SCRUM-114: one day's logged "Email me my club link" requests: only the days the Clubs page shows
@@ -799,6 +821,41 @@ export function createAdminApp(deps: AdminDeps) {
       );
       log('admin_batch_invoiced', { batch: reference, postageAllowanceCents: r.postageAllowanceCents, returnPostageCents: r.returnPostageCents });
       return c.redirect(`/admin/batches/${reference}?done=batch_invoiced`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-96: a box the club posted arrived (count, day, turnaround, return label), or is rejected.
+  app.post('/admin/batches/:ref/arrived', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    const count = field(body, 'paddleCount') ?? '';
+    try {
+      await confirmArrival(deps.db, {
+        reference,
+        arrivedOn: field(body, 'arrivedOn') ?? '',
+        paddleCount: /^\d{1,3}$/.test(count) ? Number(count) : NaN,
+        turnaroundDays: parseTurnaround(field(body, 'turnaround') ?? '') ?? NaN,
+        returnLabel: field(body, 'returnLabel') === 'yes',
+        now: now(),
+      });
+      log('admin_box_arrived', { batch: reference });
+      return c.redirect(`/admin/batches/${reference}?done=box_arrived`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  app.post('/admin/batches/:ref/reject-box', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    try {
+      await rejectPostedBox(deps.db, { reference, reason: field(body, 'reason') ?? '', now: now() });
+      log('admin_box_rejected', { batch: reference });
+      return c.redirect(`/admin/batches/${reference}?done=box_rejected`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);

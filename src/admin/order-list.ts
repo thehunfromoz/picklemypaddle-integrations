@@ -10,6 +10,7 @@ import type { ListedOrder } from './data.js';
 
 /** A batch counts under the closest order status in the status filters (decided 8 Dec 2026). */
 export const BATCH_UNDER: Record<BatchStatus, OrderStatus> = {
+  expected: 'submitted', // SCRUM-96: a box the club says it has posted, not here yet
   collected: 'in_queue',
   invoiced: 'accepted',
   paid: 'paid',

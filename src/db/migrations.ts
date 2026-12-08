@@ -848,6 +848,34 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX club_requests_open_idx ON club_requests (status) WHERE status IN ('requested', 'accepted');
     `,
   },
+  {
+    version: 29,
+    name: 'club posted boxes',
+    sql: `
+      -- SCRUM-96 (decided 7 Dec 2026): "I've posted a box" on the club's page makes a batch Expected,
+      -- with the day the club posted it. Confirming arrival moves it to Collected and sets collected_on
+      -- to the day it arrived (until then collected_on holds the posting day). Rejecting an expected box
+      -- cancels it with the reason the club is told.
+      DO $do$
+      DECLARE c text;
+      BEGIN
+        SELECT conname INTO c FROM pg_constraint
+         WHERE conrelid = 'batches'::regclass AND contype = 'c'
+           AND pg_get_constraintdef(oid) LIKE '%cancelled%' AND pg_get_constraintdef(oid) NOT LIKE '%returned_on%';
+        IF c IS NOT NULL THEN EXECUTE 'ALTER TABLE batches DROP CONSTRAINT ' || quote_ident(c); END IF;
+      END
+      $do$;
+      ALTER TABLE batches ADD CONSTRAINT batches_status_check
+        CHECK (status IN ('expected', 'collected', 'returned', 'invoiced', 'paid', 'cancelled'));
+      ALTER TABLE batches DROP CONSTRAINT batches_return_date;
+      ALTER TABLE batches ADD CONSTRAINT batches_return_date CHECK (
+        (status = 'returned' AND returned_on IS NOT NULL) OR (status IN ('expected', 'collected', 'cancelled') AND returned_on IS NULL) OR status IN ('invoiced', 'paid')
+      );
+      ALTER TABLE batches ADD COLUMN posted_on date;
+      ALTER TABLE batches ADD COLUMN cancel_reason text CHECK (cancel_reason IS NULL OR char_length(cancel_reason) BETWEEN 1 AND 500);
+      ALTER TABLE batches ADD CONSTRAINT batches_expected_posted CHECK (status <> 'expected' OR (method = 'post' AND posted_on IS NOT NULL));
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

@@ -81,7 +81,7 @@ describe('AC1, AC3: orders and club batches in one table', () => {
 
 describe('AC2: batches under the status filters', () => {
   it('maps each batch status to the closest order status', () => {
-    expect(BATCH_UNDER).toEqual({ collected: 'in_queue', invoiced: 'accepted', paid: 'paid', returned: 'completed', cancelled: 'withdrawn' });
+    expect(BATCH_UNDER).toEqual({ expected: 'submitted', collected: 'in_queue', invoiced: 'accepted', paid: 'paid', returned: 'completed', cancelled: 'withdrawn' });
   });
 
   it('lists a Collected batch under In queue and Waiting on you; once invoiced, under Accepted and not Waiting', async () => {

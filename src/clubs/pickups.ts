@@ -16,7 +16,7 @@ import { enqueueClubContactsEmail, enqueueClubEmail } from '../email/outbox.js';
 import { addBusinessDays, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { requireAcceptedAgreement } from './agreements.js';
-import { ClubError, effectiveFulfilment, MAX_BATCH_PADDLES, type Club } from './clubs.js';
+import { ClubError, createBatch, effectiveFulfilment, MAX_BATCH_PADDLES, type Batch, type Club } from './clubs.js';
 
 /** Agreement 4.1: a pickup is requested at least this many business days ahead. */
 export const PICKUP_NOTICE_BUSINESS_DAYS = 3;
@@ -308,6 +308,33 @@ export async function cancelPickup(db: Db, args: { reference: string; reason: st
     );
     if (!rows[0]) throw await notNow(q, args.reference, 'Only a confirmed pickup can be cancelled.');
     await enqueueClubContactsEmail(q, rows[0].club_id, 'club_pickup', args.now, { pickupReference: args.reference, pickupEvent: 'cancelled' });
+  });
+}
+
+/**
+ * At the visit: the paddles counted with the club's contact make the batch (picked up, with the
+ * turnaround set at Accept), and the request is closed as Picked up, linked to it. All or nothing.
+ */
+export async function collectPickup(db: Db, args: { reference: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date }): Promise<Batch> {
+  const p = await findPickup(db, args.reference);
+  if (!p) throw new ClubError('no_pickup', 'No such pickup request.');
+  if (p.status !== 'accepted' || p.turnaroundDays === null) throw new ClubError('not_now', 'Only a confirmed pickup can be recorded as collected.');
+  return createBatch(db, {
+    clubId: p.clubId,
+    collectedOn: args.collectedOn,
+    paddleCount: args.paddleCount,
+    notes: args.notes,
+    now: args.now,
+    method: 'pickup',
+    turnaroundDays: p.turnaroundDays,
+    alsoInTx: async (q, batchId) => {
+      // Guarded: a cancel (or a second Record) in the meantime undoes the batch too.
+      const { rows } = await q.query(
+        `UPDATE club_requests SET status = 'collected', batch_id = $2::uuid, updated_at = $3 WHERE reference = $1 AND status = 'accepted' RETURNING id`,
+        [args.reference, batchId, args.now],
+      );
+      if (!rows.length) throw new ClubError('not_now', 'Only a confirmed pickup can be recorded as collected.');
+    },
   });
 }
 

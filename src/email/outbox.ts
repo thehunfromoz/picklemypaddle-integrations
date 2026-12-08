@@ -562,8 +562,9 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   // SCRUM-111: the email for a batch just picked up or received, the club's record that we have the paddles.
   let batchReceived: TemplateContext['batchReceived'];
   if (payload.batchId) {
-    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null }>(
-      `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on
+    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null; posted_on: string | null; cancel_reason: string | null }>(
+      `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on,
+              posted_on::text AS posted_on, cancel_reason
          FROM batches WHERE id = $1 AND club_id = $2`,
       [payload.batchId, row.club_id],
     );
@@ -577,7 +578,10 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     batchReceived = {
       reference: b.reference, method: b.method, paddles: Number(b.paddle_count), on: b.collected_on, turnaroundDays,
       // As the club page works it out (clubs.ts expectedBackBy): none once back or cancelled.
-      expectedBackBy: b.returned_on || b.status === 'returned' || b.status === 'cancelled' ? null : backInPostBy(b.collected_on, turnaroundDays),
+      expectedBackBy: b.returned_on || b.status === 'returned' || b.status === 'cancelled' || b.status === 'expected' ? null : backInPostBy(b.collected_on, turnaroundDays),
+      // SCRUM-96: a box the club posted, and why it was rejected (for club_posted and its alert).
+      postedOn: b.posted_on,
+      cancelReason: b.cancel_reason,
     };
   }
   // SCRUM-96: a pickup request, for its alert or the club's email about it.
@@ -610,13 +614,19 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     siteUrl: settings.siteUrl,
     firstName: firstName(((clubLink || pickup) && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
     club: { name: club.name },
-    enquiry: !agreement && !clubLink && !pickup,
+    enquiry: !agreement && !clubLink && !pickup && !batchReceived,
     pickup,
     agreement,
     clubLink,
     batchReceived,
     duplicate: payload.duplicate,
-    adminUrl: settings.adminUrl ? (pickup ? `${settings.adminUrl}/admin/pickups/${pickup.reference}` : `${settings.adminUrl}/admin/clubs/${row.club_id}`) : null,
+    adminUrl: settings.adminUrl
+      ? pickup
+        ? `${settings.adminUrl}/admin/pickups/${pickup.reference}`
+        : batchReceived
+          ? `${settings.adminUrl}/admin/batches/${batchReceived.reference}`
+          : `${settings.adminUrl}/admin/clubs/${row.club_id}`
+      : null,
   };
   try {
     const email = render(row.template, ctx);

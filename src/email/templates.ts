@@ -37,6 +37,8 @@ export const TEMPLATES = [
   'club_link',
   'club_pickup',
   'alert_club_pickup',
+  'club_posted',
+  'alert_club_posted',
 ] as const;
 export type TemplateName = (typeof TEMPLATES)[number];
 
@@ -124,7 +126,11 @@ export interface TemplateContext {
   /** SCRUM-95: the club's private page, and why this email went (sent or replaced from admin, asked for, or the welcome on accepting). */
   clubLink?: { url: string; reason: 'sent' | 'replaced' | 'requested' | 'welcome' | 'batch' };
   /** SCRUM-111: the batch just picked up or received, for the club's record that we have the paddles. */
-  batchReceived?: { reference: string; method: 'pickup' | 'post'; paddles: number; on: string; turnaroundDays: number; expectedBackBy: string | null };
+  batchReceived?: {
+    reference: string; method: 'pickup' | 'post'; paddles: number; on: string; turnaroundDays: number; expectedBackBy: string | null;
+    /** SCRUM-96: the day the club says it posted the box, and why Attila rejected it (club_posted). */
+    postedOn?: string | null; cancelReason?: string | null;
+  };
   /**
    * SCRUM-96: a pickup request. For the club's email: what happened to it (accepted with the date,
    * window and turnaround; rejected or cancelled with the reason, as Attila typed it). For the alert: the reference.
@@ -263,6 +269,7 @@ const TEST_BANNER = 'TEST ORDER: this email comes from the PickleMyPaddle stagin
 const AGREEMENT_TEST_BANNER = 'TEST AGREEMENT: this email comes from the PickleMyPaddle staging site. It is not a real agreement, and nothing needs replying to.';
 const ENQUIRY_TEST_BANNER = 'TEST ENQUIRY: this email comes from the PickleMyPaddle staging site. No real club has made an enquiry.';
 const CLUB_LINK_TEST_BANNER = 'TEST CLUB LINK: this email comes from the PickleMyPaddle staging site. It isn’t a real club’s page, and nothing is owed or charged.';
+const POSTED_TEST_BANNER = 'TEST BOX: this email comes from the PickleMyPaddle staging site. No real box has been posted or received.';
 const PICKUP_TEST_BANNER = 'TEST PICKUP: this email comes from the PickleMyPaddle staging site. Nobody is coming to collect any paddles.';
 const CLUB_TEST_BANNER = 'TEST INVOICE: this email comes from the PickleMyPaddle staging site. Nothing is owed or charged.';
 
@@ -275,7 +282,7 @@ function need<K extends keyof TemplateContext>(ctx: TemplateContext, key: K, tem
 function footer(ctx: TemplateContext, forCustomer: boolean): Block[] {
   const lines = ['PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.', ctx.siteUrl];
   if (forCustomer && ctx.agreement) lines.push('Questions? Just reply to this email.', `You’re getting this as the contact for ${ctx.club?.name ?? 'your club'}.`);
-  else if (forCustomer && (ctx.clubLink || ctx.pickup)) lines.push('Questions? Just reply to this email.', `You’re getting this as a contact for ${ctx.club?.name ?? 'your club'}.`);
+  else if (forCustomer && (ctx.clubLink || ctx.pickup || ctx.batchReceived)) lines.push('Questions? Just reply to this email.', `You’re getting this as a contact for ${ctx.club?.name ?? 'your club'}.`);
   else if (forCustomer && ctx.enquiry) lines.push('Questions? Just reply to this email.', 'You’re getting this because you filled in the “Talk to us about your club” form on our Clubs page.');
   else if (forCustomer && ctx.club) lines.push('Questions? Just reply to this email.', `You’re getting this as the billing contact for ${ctx.club.name}.`);
   else if (forCustomer) lines.push('Questions? Just reply to this email.', 'You’re getting this because an order was placed with this email address.');
@@ -638,6 +645,37 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       };
     }
 
+    case 'club_posted': {
+      // SCRUM-96: to the club's contacts when Attila rejects a box the club said it had posted.
+      const club = need(ctx, 'club', name);
+      const b = need(ctx, 'batchReceived', name);
+      const posted = b.postedOn ? ` on ${longDate(b.postedOn)}` : '';
+      return {
+        customer: true,
+        subject: `Batch ${b.reference}: about the box you posted`,
+        blocks: [
+          { p: `Hi ${need(ctx, 'firstName', name)},` },
+          { p: `You told us ${club.name} posted us a box of ${b.paddles} ${paddleWord(b.paddles)}${posted} (batch ${b.reference}). We’ve closed it on our side:` },
+          { quote: b.cancelReason ?? '' },
+          { p: 'If the box is still on its way, or you think this is a mistake, just reply to this email.' },
+          { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
+        ],
+      };
+    }
+
+    case 'alert_club_posted': {
+      // SCRUM-96: the batch reference and the admin link only.
+      const b = need(ctx, 'batchReceived', name);
+      return {
+        customer: false,
+        subject: `Box on its way: ${b.reference}`,
+        blocks: [
+          { p: `A club says it has posted batch ${b.reference} to us. Confirm it when it arrives.` },
+          ctx.adminUrl ? { button: { label: 'Open the batch in admin', url: ctx.adminUrl } } : { p: 'Open Open batches in admin.' },
+        ],
+      };
+    }
+
     case 'alert_club_lead': {
       // SCRUM-93: club name and the admin link only; the details are in admin.
       const club = need(ctx, 'club', name);
@@ -819,7 +857,7 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
 export function render(name: TemplateName, ctx: TemplateContext): RenderedEmail {
   const built = build(name, ctx);
   const subject = ctx.test ? `[TEST] ${built.subject}` : built.subject;
-  const blocks: Block[] = [...(ctx.test ? [{ quote: ctx.agreement ? AGREEMENT_TEST_BANNER : ctx.pickup ? PICKUP_TEST_BANNER : ctx.clubLink ? CLUB_LINK_TEST_BANNER : ctx.enquiry ? ENQUIRY_TEST_BANNER : ctx.club ? CLUB_TEST_BANNER : TEST_BANNER }] : []), ...built.blocks, ...footer(ctx, built.customer)];
+  const blocks: Block[] = [...(ctx.test ? [{ quote: ctx.agreement ? AGREEMENT_TEST_BANNER : ctx.pickup ? PICKUP_TEST_BANNER : ctx.clubLink ? CLUB_LINK_TEST_BANNER : ctx.batchReceived ? POSTED_TEST_BANNER : ctx.enquiry ? ENQUIRY_TEST_BANNER : ctx.club ? CLUB_TEST_BANNER : TEST_BANNER }] : []), ...built.blocks, ...footer(ctx, built.customer)];
   return { subject, text: toText(blocks), html: toHtml(blocks, subject) };
 }
 
@@ -926,6 +964,15 @@ export function sampleContext(name: TemplateName, test: boolean): TemplateContex
           club: { name: 'Inner West Pickleball Club' },
           pickup: { reference: 'PMPR-4K7QX', event: name === 'club_pickup' ? ('accepted' as const) : ('requested' as const), paddles: 18, on: '2026-12-15', window: '9:00 to 10:30', turnaroundDays: 10, reason: null },
           adminUrl: 'https://pmp-prod.tail8bc7ae.ts.net/admin/pickups/PMPR-4K7QX',
+        }
+      : {}),
+    ...(name === 'club_posted' || name === 'alert_club_posted'
+      ? {
+          reference: undefined,
+          firstName: 'Jo',
+          club: { name: 'Inner West Pickleball Club' },
+          batchReceived: { reference: 'PMPB-4K7QX', method: 'post' as const, paddles: 9, on: '2026-12-07', turnaroundDays: 10, expectedBackBy: null, postedOn: '2026-12-07', cancelReason: name === 'club_posted' ? 'It hasn’t reached us after two weeks. Could you check the tracking with Australia Post?' : null },
+          adminUrl: 'https://pmp-prod.tail8bc7ae.ts.net/admin/batches/PMPB-4K7QX',
         }
       : {}),
     review: { quote: 'Feels brand new: the spin is back. Quick turnaround too.', firstName: 'Sam', suburb: 'Newtown', permission: true },

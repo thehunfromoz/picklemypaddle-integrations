@@ -7,6 +7,7 @@ import {
   MAX_PICKUP_REASON, MAX_PICKUP_WINDOW, PICKUP_STATUS_LABELS, PICKUP_WINDOW_LABELS, type PickupRequest, type PickupStatus,
 } from '../clubs/pickups.js';
 import { TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
+import { MAX_BATCH_PADDLES, MAX_CLUB_NOTE } from '../clubs/clubs.js';
 import { calendarDay, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 
@@ -78,7 +79,16 @@ ${extras.overdueInvoice ? html`<p class="flash warn" role="status" data-testid="
   <button type="submit" class="danger">Reject and email the club</button>
 </form></details>`
       : p.status === 'accepted'
-        ? html`<details class="action"><summary>Cancel this pickup</summary>
+        ? html`<details class="action" open><summary>Picked up: record the batch</summary>
+<form method="post" action="/admin/pickups/${p.reference}/collect">
+  ${csrfField(ctx)}
+  <label>Picked up on<input type="date" name="collectedOn" required max="${extras.today}" value="${p.pickupOn && p.pickupOn <= extras.today ? p.pickupOn : extras.today}"></label>
+  <label>Paddles counted with the club (1 to ${MAX_BATCH_PADDLES})<input name="paddleCount" required inputmode="numeric" pattern="\\d{1,3}" value="${p.paddleEstimate}"></label>
+  <label>Notes (optional, only you see them)<textarea name="notes" maxlength="${MAX_CLUB_NOTE}" rows="2"></textarea></label>
+  <p class="small">This records the batch (picked up, turnaround ${p.turnaroundDays} business days from the pickup) and emails the club’s contacts their receipt.</p>
+  <button type="submit">Record the batch</button>
+</form></details>
+<details class="action"><summary>Cancel this pickup</summary>
 <form method="post" action="/admin/pickups/${p.reference}/cancel">
   ${csrfField(ctx)}
   <label>Reason (optional; the club sees it)<textarea name="reason" maxlength="${MAX_PICKUP_REASON}" rows="3"></textarea></label>

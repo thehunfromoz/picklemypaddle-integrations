@@ -705,6 +705,23 @@ members' details, so only the club's name and billing details are held here.
   lists its own requests.
 - **Agreement 7.5:** when the club has an invoice still owing more than 5 business days after it was
   issued, the request page warns on Accept. Nothing is blocked.
+- **At the visit:** "Record the batch" on a confirmed request makes the batch (picked up, the request's
+  turnaround, the count made with the club) and closes the request as Picked up, linked to it, in one
+  transaction; the club's contacts get their receipt as for any batch. A Picked up request no longer
+  counts toward the cap.
+- **"I've posted a box"** (`POST /api/clubs/posted`): any Active club with an accepted agreement (a
+  pickup club too, agreement 5.1) gives the count (1 to 500), the day it posted (today or the last 14
+  days), the tracking number and a note. That makes a batch in the new **Expected** status (posted,
+  `posted_on` set; `collected_on` holds the posting day until arrival), and `alert_club_posted` goes to
+  Attila (reference and admin link only). At most 3 on their way per club. The club's page shows it
+  as "On its way to us".
+- **Arrival:** on the batch page Attila confirms the day it arrived, the real count, the turnaround
+  (counted from arrival) and any return label: the batch is Collected and the receipt goes to the
+  club's contacts. A box that never comes, or wasn't agreed, he rejects with a reason (`club_posted`
+  emails it to the contacts); the batch is Cancelled with the reason kept.
+- **Elsewhere:** Expected boxes are in "Waiting on you" and under Submitted on the Orders page, which
+  also flags pickup requests to answer. HubSpot doesn't mirror an Expected box (no new deal stage, so
+  no setup run is needed); it becomes a deal once it has arrived.
 
 ## Database (SCRUM-64)
 

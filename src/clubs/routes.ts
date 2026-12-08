@@ -11,6 +11,8 @@
  *   POST /api/clubs/pickup  { token, paddles, days, windows, note } → 201 { reference } and Attila's alert,
  *                                                400 { errors }, 409 { error, message } when the club can't ask now,
  *                                                or 404 (SCRUM-96)
+ *   POST /api/clubs/posted  { token, paddles, postedOn, tracking, note } → 201 { reference } of an Expected
+ *                                                batch and Attila's alert, 400 { errors }, 409, or 404 (SCRUM-96)
  *   GET  /api/clubs/lead/form                  → { open, formToken } when the "Talk to us" form loads (SCRUM-93)
  *   POST /api/clubs/lead    { …form fields }   → 201 { ok: true } and a lead in admin, or 400 { errors }
  *
@@ -30,6 +32,7 @@ import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
 import { clubForLinkToken, clubPageForToken, recordLinkRequest, requestClubLink, trackClubLinkRequest } from './link.js';
 import { pickupsSection, requestPickup, validatePickup } from './pickups.js';
+import { announcePostedBox, postingSection, validatePosted } from './posted.js';
 import { ClubError } from './clubs.js';
 import { sydneyDate } from '../orders/dates.js';
 import { log, logError } from '../log.js';
@@ -130,7 +133,7 @@ export function clubRoutes(deps: ClubRouteDeps) {
     if (!view.active) return c.json(view);
     // SCRUM-96: the pickups part (the token is checked again: still the same club).
     const club = await clubForLinkToken(deps.db, body?.token);
-    return c.json({ ...view, pickups: club ? await pickupsSection(deps.db, club.id, at) : null });
+    return c.json({ ...view, pickups: club ? await pickupsSection(deps.db, club.id, at) : null, posting: club ? await postingSection(deps.db, club.id, at) : null });
   });
 
   // SCRUM-96: the club asks for a pickup. Only an Active club with an accepted agreement, set to local
@@ -186,6 +189,28 @@ export function clubRoutes(deps: ClubRouteDeps) {
         .catch((err) => logError('club_link_request_failed', err)),
     );
     return c.json({ message: 'If that address belongs to one of our clubs, we’ve emailed the club’s link to its contacts.' }, 202);
+  });
+
+  // SCRUM-96: "I've posted a box": an Expected batch until Attila confirms it arrived. Any Active club
+  // with an accepted agreement (a pickup club too, agreement 5.1); at most 3 boxes on their way.
+  app.post('/posted', pickupBody, async (c) => {
+    const at = now();
+    const over = await limited(c, at);
+    if (over) return over;
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown; paddles?: unknown; postedOn?: unknown; tracking?: unknown; note?: unknown } | null;
+    const club = await clubForLinkToken(deps.db, body?.token);
+    if (!club) return c.json(INVALID_CLUB_LINK, 404);
+    if (club.status !== 'active') return c.json({ error: 'club_inactive', message: 'This club link is no longer active.' }, 409);
+    const checked = validatePosted({ paddles: body?.paddles, postedOn: body?.postedOn, tracking: body?.tracking, note: body?.note }, sydneyDate(at));
+    if (!checked.ok) return c.json({ errors: checked.errors }, 400);
+    try {
+      const { reference } = await announcePostedBox(deps.db, club.id, checked.value, at);
+      log('club_box_posted', { reference });
+      return c.json({ reference }, 201);
+    } catch (err) {
+      if (err instanceof ClubError) return c.json({ error: err.code, message: err.message }, 409);
+      throw err;
+    }
   });
 
   app.post('/pay', small, async (c) => {

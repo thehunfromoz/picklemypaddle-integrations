@@ -242,7 +242,7 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
       reference: r.reference,
       method: r.method,
       status: r.status,
-      statusLabel: r.status === 'paid' && !r.returned_on ? 'Paid: on its way back soon' : BATCH_STATUS_LABELS[r.status],
+      statusLabel: r.status === 'paid' && !r.returned_on ? 'Paid: on its way back soon' : r.status === 'expected' ? 'On its way to us' : BATCH_STATUS_LABELS[r.status],
       collectedOn: r.collected_on,
       paddleCount: Number(r.paddle_count),
       unchangedCount: Number(r.unchanged_count),

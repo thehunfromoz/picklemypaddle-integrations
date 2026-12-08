@@ -285,6 +285,8 @@ describe('AC2 and AC3: what the page shows', () => {
       club: { name: 'Inner West PC' },
       // SCRUM-96: no method set, so pickups aren't offered (tests/club-pickups.test.ts covers the rest).
       pickups: expect.objectContaining({ canRequest: false, postOnly: true, requests: [] }),
+      // No accepted agreement in this fixture, so "I've posted a box" isn't offered either.
+      posting: expect.objectContaining({ canPost: false }),
       batches: [
         // Newest first; 7 Dec + 20 business days (Christmas, the Boxing Day holiday and New Year's Day skipped).
         { reference: newer.reference, method: 'pickup', status: 'collected', statusLabel: 'Collected', collectedOn: '2026-12-07', paddleCount: 3, unchangedCount: 0, returnedOn: null, turnaroundDays: 20, expectedBackBy: '2027-01-07', invoice: null },

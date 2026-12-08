@@ -28,6 +28,7 @@ import { enqueueClubCrmSync } from '../crm/sync.js';
 import { type BatchStatus, type ClubStatus } from './model.js';
 export { BATCH_STATUSES, CLUB_STATUSES, type BatchStatus, type ClubStatus } from './model.js';
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
+  expected: 'Expected',
   collected: 'Collected',
   returned: 'Returned',
   invoiced: 'Invoiced',
@@ -120,6 +121,10 @@ export interface Batch {
   returnLabel: boolean;
   /** SCRUM-115: why the return postage differs from the standard price, if Attila changed it. */
   returnPostageReason: string | null;
+  /** SCRUM-96: a box the club posted: the day it says it posted it (null for batches recorded in admin). */
+  postedOn: string | null;
+  /** SCRUM-96: why Attila rejected an expected box (the club was told), if he did. */
+  cancelReason: string | null;
   /** The invoice issued when the batch was re-gritted, if any, and what is still owing on it. */
   invoice: { id: string; number: string; totalCents: number; dueOn: string | null; balanceCents: number } | null;
 }
@@ -130,7 +135,7 @@ export interface Batch {
  * Null once it is back, or cancelled.
  */
 export const expectedBackBy = (b: Pick<Batch, 'collectedOn' | 'turnaroundDays' | 'returnedOn' | 'status'>): string | null =>
-  b.returnedOn || b.status === 'returned' || b.status === 'cancelled' ? null : backInPostBy(b.collectedOn, b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS);
+  b.returnedOn || b.status === 'returned' || b.status === 'cancelled' || b.status === 'expected' ? null : backInPostBy(b.collectedOn, b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS);
 
 /** An invoiced batch past its due date with something still owing (SCRUM-85 AC6: flagged, never chased). */
 export const isOverdue = (b: Batch, today: string) =>
@@ -317,7 +322,7 @@ export async function findClub(db: Queryable, id: string): Promise<Club | null> 
 
 export async function listClubs(db: Queryable): Promise<(Club & { openBatches: number })[]> {
   const { rows } = await db.query<ClubRow & { open_batches: number }>(
-    `SELECT ${CLUB_COLUMNS_C}, (SELECT count(*)::int FROM batches b WHERE b.club_id = c.id AND (b.status IN ('collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL))) AS open_batches
+    `SELECT ${CLUB_COLUMNS_C}, (SELECT count(*)::int FROM batches b WHERE b.club_id = c.id AND (b.status IN ('expected', 'collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL))) AS open_batches
        FROM clubs c ORDER BY (c.status = 'inactive'), lower(c.name)`,
   );
   return rows.map((r) => ({ ...toClub(r), openBatches: Number(r.open_batches) }));
@@ -334,6 +339,7 @@ export function newBatchReference(): string {
 const BATCH_SELECT = `
   SELECT b.id, b.reference, b.club_id, c.name AS club_name, b.status, b.status_changed_at, b.collected_on::text AS collected_on,
          b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days, b.return_label, b.return_postage_reason,
+         b.posted_on::text AS posted_on, b.cancel_reason,
          d.id AS invoice_id, d.number AS invoice_number, d.total_cents AS invoice_total, d.due_on::text AS invoice_due,
          (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS invoice_paid
     FROM batches b JOIN clubs c ON c.id = b.club_id
@@ -357,6 +363,8 @@ interface BatchRow {
   turnaround_days: number | null;
   return_label: boolean;
   return_postage_reason: string | null;
+  posted_on: string | null;
+  cancel_reason: string | null;
   invoice_id: string | null;
   invoice_number: string | null;
   invoice_total: number | null;
@@ -382,6 +390,8 @@ const toBatch = (r: BatchRow): Batch => ({
   turnaroundDays: r.turnaround_days === null ? null : Number(r.turnaround_days),
   returnLabel: r.return_label === true,
   returnPostageReason: r.return_postage_reason,
+  postedOn: r.posted_on,
+  cancelReason: r.cancel_reason,
   invoice: r.invoice_id && r.invoice_number
     ? { id: String(r.invoice_id), number: r.invoice_number, totalCents: Number(r.invoice_total), dueOn: r.invoice_due, balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0) }
     : null,
@@ -397,7 +407,7 @@ export async function listBatches(db: Queryable, filter: { clubId?: string; open
   const { rows } = await db.query<BatchRow>(
     `${BATCH_SELECT}
       WHERE ($1::uuid IS NULL OR b.club_id = $1::uuid)
-        AND (NOT $2::boolean OR (b.status IN ('collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL)))
+        AND (NOT $2::boolean OR (b.status IN ('expected', 'collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL)))
       ORDER BY b.collected_on DESC, b.created_at DESC LIMIT 500`,
     [filter.clubId ?? null, filter.open ?? false],
   );
@@ -420,7 +430,11 @@ export function cleanTracking(v: string | null | undefined): string {
 /** Records a batch collected from, or received by post from, an active club (SCRUM-85 AC2). */
 export async function createBatch(
   db: Db,
-  args: { clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null; turnaroundDays?: number; returnLabel?: boolean },
+  args: {
+    clubId: string; collectedOn: string; paddleCount: number; notes: string | null; now: Date; method?: string; inboundTracking?: string | null; turnaroundDays?: number; returnLabel?: boolean;
+    /** SCRUM-96: more work in the same transaction (the pickup request it came from). Throwing undoes the batch. */
+    alsoInTx?: (q: Queryable, batchId: string) => Promise<void>;
+  },
 ): Promise<Batch> {
   const turnaround = args.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS;
   if (!Number.isInteger(turnaround) || turnaround < TURNAROUND_MIN || turnaround > TURNAROUND_MAX) {
@@ -450,6 +464,7 @@ export async function createBatch(
            VALUES ($1, $2, 'collected', $3, $4::date, $5, $6, $7, $8, $9, $10, $3, $3) RETURNING id`,
           [reference, club.id, args.now, args.collectedOn, args.paddleCount, notes || null, method, inbound || null, turnaround, returnLabel],
         );
+        if (args.alsoInTx) await args.alsoInTx(q, String(made[0]!.id));
         await enqueueClubCrmSync(q, club.id, args.now);
         // SCRUM-111: the club's contacts are told we have the paddles, with the club link (their receipt).
         if ((await enqueueClubLinkEmails(q, club.id, args.now, 'batch', { batchId: String(made[0]!.id) })) > 0) {

@@ -370,4 +370,11 @@ test('accepts a pickup request from the Pickups page', async ({ page }, testInfo
   await expect(page.getByTestId('confirmed-for')).toContainText('9:00 to 10:30');
   await summary(page, 'Cancel this pickup').click();
   await expect(page.getByRole('button', { name: 'Cancel and email the club' })).toBeVisible();
+  // At the visit: the count with the club makes the batch, and the request is Picked up.
+  await page.getByLabel(/Paddles counted with the club/).fill('11');
+  await page.getByRole('button', { name: 'Record the batch' }).click();
+  await expect(page.getByRole('status')).toHaveText('Batch recorded.');
+  await expect(page.locator('h1 .badge').first()).toHaveText('Collected');
+  await page.goto(`/admin/pickups/${reference}`);
+  await expect(page.locator('h1 .badge')).toHaveText('Picked up');
 });

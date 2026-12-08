@@ -11,7 +11,8 @@ export const STATUS_LABELS: Record<ClubStatus, string> = {
   inactive: 'Inactive',
 };
 
-export const BATCH_STATUSES = ['collected', 'returned', 'invoiced', 'paid', 'cancelled'] as const;
+/** SCRUM-96: 'expected' is a box the club says it has posted, until Attila confirms it arrived. */
+export const BATCH_STATUSES = ['expected', 'collected', 'returned', 'invoiced', 'paid', 'cancelled'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];
 
 /** The meeting in words, for the admin and HubSpot (SCRUM-93 UAT): "Fri 14 Nov 2026, 18:30, 60 min". Empty if none. */
