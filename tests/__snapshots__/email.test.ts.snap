@@ -178,6 +178,124 @@ http://home-server:8088
 }
 `;
 
+exports[`email templates > alert_club_pickup (production) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Pickup request PMPR-4K7QX</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">New pickup request PMPR-4K7QX. Please accept it with a date and time, or reply with other days.</p>
+<p style="margin:8px 0 24px"><a href="https://pmp-prod.tail8bc7ae.ts.net/admin/pickups/PMPR-4K7QX" style="display:inline-block;background:#4565A6;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 20px;border-radius:8px">Open the request in admin</a></p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>https://www.picklemypaddle.com</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "Pickup request PMPR-4K7QX",
+  "text": "New pickup request PMPR-4K7QX. Please accept it with a date and time, or reply with other days.
+
+Open the request in admin:
+https://pmp-prod.tail8bc7ae.ts.net/admin/pickups/PMPR-4K7QX
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+https://www.picklemypaddle.com
+",
+}
+`;
+
+exports[`email templates > alert_club_pickup (staging) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>[TEST] Pickup request PMPR-4K7QX</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">TEST PICKUP: this email comes from the PickleMyPaddle staging site. Nobody is coming to collect any paddles.</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">New pickup request PMPR-4K7QX. Please accept it with a date and time, or reply with other days.</p>
+<p style="margin:8px 0 24px"><a href="https://pmp-prod.tail8bc7ae.ts.net/admin/pickups/PMPR-4K7QX" style="display:inline-block;background:#4565A6;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 20px;border-radius:8px">Open the request in admin</a></p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>http://home-server:8088</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "[TEST] Pickup request PMPR-4K7QX",
+  "text": "  > TEST PICKUP: this email comes from the PickleMyPaddle staging site. Nobody is coming to collect any paddles.
+
+New pickup request PMPR-4K7QX. Please accept it with a date and time, or reply with other days.
+
+Open the request in admin:
+https://pmp-prod.tail8bc7ae.ts.net/admin/pickups/PMPR-4K7QX
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+http://home-server:8088
+",
+}
+`;
+
+exports[`email templates > alert_club_posted (production) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Box on its way: PMPB-4K7QX</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">A club says it has posted batch PMPB-4K7QX to us. Confirm it when it arrives.</p>
+<p style="margin:8px 0 24px"><a href="https://pmp-prod.tail8bc7ae.ts.net/admin/batches/PMPB-4K7QX" style="display:inline-block;background:#4565A6;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 20px;border-radius:8px">Open the batch in admin</a></p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>https://www.picklemypaddle.com</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "Box on its way: PMPB-4K7QX",
+  "text": "A club says it has posted batch PMPB-4K7QX to us. Confirm it when it arrives.
+
+Open the batch in admin:
+https://pmp-prod.tail8bc7ae.ts.net/admin/batches/PMPB-4K7QX
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+https://www.picklemypaddle.com
+",
+}
+`;
+
+exports[`email templates > alert_club_posted (staging) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>[TEST] Box on its way: PMPB-4K7QX</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">TEST BOX: this email comes from the PickleMyPaddle staging site. No real box has been posted or received.</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">A club says it has posted batch PMPB-4K7QX to us. Confirm it when it arrives.</p>
+<p style="margin:8px 0 24px"><a href="https://pmp-prod.tail8bc7ae.ts.net/admin/batches/PMPB-4K7QX" style="display:inline-block;background:#4565A6;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 20px;border-radius:8px">Open the batch in admin</a></p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>http://home-server:8088</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "[TEST] Box on its way: PMPB-4K7QX",
+  "text": "  > TEST BOX: this email comes from the PickleMyPaddle staging site. No real box has been posted or received.
+
+A club says it has posted batch PMPB-4K7QX to us. Confirm it when it arrives.
+
+Open the batch in admin:
+https://pmp-prod.tail8bc7ae.ts.net/admin/batches/PMPB-4K7QX
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+http://home-server:8088
+",
+}
+`;
+
 exports[`email templates > alert_payment (production) renders the same text and HTML as approved 1`] = `
 {
   "html": "<!doctype html>
@@ -767,6 +885,186 @@ Open your club page:
 http://home-server:8088/club#TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
 
 The link is private to your club: anyone who has it can see your batches and invoices, so please keep it within your committee. Bookmark it; if it’s lost, you can ask for it again on our website’s club page.
+
+Thanks for working with us,
+Attila, PickleMyPaddle
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+http://home-server:8088
+Questions? Just reply to this email.
+You’re getting this as a contact for Inner West Pickleball Club.
+",
+}
+`;
+
+exports[`email templates > club_pickup (production) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Pickup PMPR-4K7QX confirmed for Tuesday 15 December 2026</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Hi Jo,</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">We’ll pick up Inner West Pickleball Club’s paddles on Tuesday 15 December 2026, 9:00 to 10:30.</p>
+<table role="presentation" style="margin:0 0 16px;border-collapse:collapse"><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Pickup</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">PMPR-4K7QX</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Date</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">Tuesday 15 December 2026</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Time</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">9:00 to 10:30</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Paddles (roughly)</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">18</td></tr></table>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">We aim to have them re-gritted and invoiced within 10 business days of the pickup. We bring them back once the invoice is paid.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Please have the paddles tagged and ready, with someone there to count them with us. If the day no longer suits, just reply to this email.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Your club page shows your pickups, and your batches once we have them.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Thanks for working with us,<br>Attila, PickleMyPaddle</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>https://www.picklemypaddle.com<br>Questions? Just reply to this email.<br>You’re getting this as a contact for Inner West Pickleball Club.</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "Pickup PMPR-4K7QX confirmed for Tuesday 15 December 2026",
+  "text": "Hi Jo,
+
+We’ll pick up Inner West Pickleball Club’s paddles on Tuesday 15 December 2026, 9:00 to 10:30.
+
+  Pickup: PMPR-4K7QX
+  Date: Tuesday 15 December 2026
+  Time: 9:00 to 10:30
+  Paddles (roughly): 18
+
+We aim to have them re-gritted and invoiced within 10 business days of the pickup. We bring them back once the invoice is paid.
+
+Please have the paddles tagged and ready, with someone there to count them with us. If the day no longer suits, just reply to this email.
+
+Your club page shows your pickups, and your batches once we have them.
+
+Thanks for working with us,
+Attila, PickleMyPaddle
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+https://www.picklemypaddle.com
+Questions? Just reply to this email.
+You’re getting this as a contact for Inner West Pickleball Club.
+",
+}
+`;
+
+exports[`email templates > club_pickup (staging) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>[TEST] Pickup PMPR-4K7QX confirmed for Tuesday 15 December 2026</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">TEST PICKUP: this email comes from the PickleMyPaddle staging site. Nobody is coming to collect any paddles.</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Hi Jo,</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">We’ll pick up Inner West Pickleball Club’s paddles on Tuesday 15 December 2026, 9:00 to 10:30.</p>
+<table role="presentation" style="margin:0 0 16px;border-collapse:collapse"><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Pickup</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">PMPR-4K7QX</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Date</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">Tuesday 15 December 2026</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Time</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">9:00 to 10:30</td></tr><tr><td style="padding:2px 16px 2px 0;font-size:15px;color:#1E2E52;opacity:.75;vertical-align:top">Paddles (roughly)</td><td style="padding:2px 0;font-size:15px;color:#1E2E52;font-weight:600">18</td></tr></table>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">We aim to have them re-gritted and invoiced within 10 business days of the pickup. We bring them back once the invoice is paid.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Please have the paddles tagged and ready, with someone there to count them with us. If the day no longer suits, just reply to this email.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Your club page shows your pickups, and your batches once we have them.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Thanks for working with us,<br>Attila, PickleMyPaddle</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>http://home-server:8088<br>Questions? Just reply to this email.<br>You’re getting this as a contact for Inner West Pickleball Club.</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "[TEST] Pickup PMPR-4K7QX confirmed for Tuesday 15 December 2026",
+  "text": "  > TEST PICKUP: this email comes from the PickleMyPaddle staging site. Nobody is coming to collect any paddles.
+
+Hi Jo,
+
+We’ll pick up Inner West Pickleball Club’s paddles on Tuesday 15 December 2026, 9:00 to 10:30.
+
+  Pickup: PMPR-4K7QX
+  Date: Tuesday 15 December 2026
+  Time: 9:00 to 10:30
+  Paddles (roughly): 18
+
+We aim to have them re-gritted and invoiced within 10 business days of the pickup. We bring them back once the invoice is paid.
+
+Please have the paddles tagged and ready, with someone there to count them with us. If the day no longer suits, just reply to this email.
+
+Your club page shows your pickups, and your batches once we have them.
+
+Thanks for working with us,
+Attila, PickleMyPaddle
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+http://home-server:8088
+Questions? Just reply to this email.
+You’re getting this as a contact for Inner West Pickleball Club.
+",
+}
+`;
+
+exports[`email templates > club_posted (production) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Batch PMPB-4K7QX: about the box you posted</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Hi Jo,</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">You told us Inner West Pickleball Club posted us a box of 9 paddles on Monday 7 December 2026 (batch PMPB-4K7QX). We’ve closed it on our side:</p>
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">It hasn’t reached us after two weeks. Could you check the tracking with Australia Post?</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">If the box is still on its way, or you think this is a mistake, just reply to this email.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Thanks for working with us,<br>Attila, PickleMyPaddle</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>https://www.picklemypaddle.com<br>Questions? Just reply to this email.<br>You’re getting this as a contact for Inner West Pickleball Club.</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "Batch PMPB-4K7QX: about the box you posted",
+  "text": "Hi Jo,
+
+You told us Inner West Pickleball Club posted us a box of 9 paddles on Monday 7 December 2026 (batch PMPB-4K7QX). We’ve closed it on our side:
+
+  > It hasn’t reached us after two weeks. Could you check the tracking with Australia Post?
+
+If the box is still on its way, or you think this is a mistake, just reply to this email.
+
+Thanks for working with us,
+Attila, PickleMyPaddle
+
+PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.
+https://www.picklemypaddle.com
+Questions? Just reply to this email.
+You’re getting this as a contact for Inner West Pickleball Club.
+",
+}
+`;
+
+exports[`email templates > club_posted (staging) renders the same text and HTML as approved 1`] = `
+{
+  "html": "<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>[TEST] Batch PMPB-4K7QX: about the box you posted</title></head>
+<body style="margin:0;padding:0;background:#FBFAF6;font-family:'Work Sans',Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" style="background:#FBFAF6;border-collapse:collapse"><tr><td style="padding:24px 12px">
+<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;border-collapse:separate">
+<tr><td style="padding:20px 24px;border-bottom:4px solid #78A472"><span style="font-family:Sora,Arial,Helvetica,sans-serif;font-size:22px;font-weight:700;color:#4565A6">Pickle<span style="color:#3F6B3E">My</span>Paddle</span></td></tr>
+<tr><td style="padding:24px">
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">TEST BOX: this email comes from the PickleMyPaddle staging site. No real box has been posted or received.</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Hi Jo,</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">You told us Inner West Pickleball Club posted us a box of 9 paddles on Monday 7 December 2026 (batch PMPB-4K7QX). We’ve closed it on our side:</p>
+<blockquote style="margin:0 0 16px;padding:8px 16px;border-left:4px solid #78A472;color:#1E2E52;font-size:16px;line-height:1.5">It hasn’t reached us after two weeks. Could you check the tracking with Australia Post?</blockquote>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">If the box is still on its way, or you think this is a mistake, just reply to this email.</p>
+<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1E2E52">Thanks for working with us,<br>Attila, PickleMyPaddle</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#1E2E52;opacity:.75">PickleMyPaddle: pickleball paddle re-grits, a small business operated out of Sydney.<br>http://home-server:8088<br>Questions? Just reply to this email.<br>You’re getting this as a contact for Inner West Pickleball Club.</p>
+</td></tr></table>
+</td></tr></table>
+</body></html>
+",
+  "subject": "[TEST] Batch PMPB-4K7QX: about the box you posted",
+  "text": "  > TEST BOX: this email comes from the PickleMyPaddle staging site. No real box has been posted or received.
+
+Hi Jo,
+
+You told us Inner West Pickleball Club posted us a box of 9 paddles on Monday 7 December 2026 (batch PMPB-4K7QX). We’ve closed it on our side:
+
+  > It hasn’t reached us after two weeks. Could you check the tracking with Australia Post?
+
+If the box is still on its way, or you think this is a mistake, just reply to this email.
 
 Thanks for working with us,
 Attila, PickleMyPaddle

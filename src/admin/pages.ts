@@ -32,6 +32,7 @@ export interface PageContext {
 /** SCRUM-111: the admin's menu, behind ☰ (a details element: no script needed). */
 export const ADMIN_MENU: readonly (readonly [string, string])[] = [
   ['/admin/orders', 'Orders'],
+  ['/admin/pickups', 'Pickups'],
   ['/admin/batches', 'Open batches'],
   ['/admin/clubs', 'Clubs'],
   ['/admin/codes', 'Discount codes'],
@@ -94,7 +95,7 @@ export function parseFilter(value: string | undefined): ListFilter | null {
 
 export const filterStatuses = (f: ListFilter): readonly OrderStatus[] => (f === 'waiting' ? WAITING : f === 'all' ? STATUSES : [f]);
 
-export function listPage(ctx: PageContext, filter: ListFilter, query: ListQuery, orders: ListedOrder[], batches: ListedBatch[]): string {
+export function listPage(ctx: PageContext, filter: ListFilter, query: ListQuery, orders: ListedOrder[], batches: ListedBatch[], pickupsToAnswer = 0): string {
   const keep = { ...query, page: 1 };
   const chip = (value: ListFilter, label: string) =>
     html`<li><a href="${listHref(value, keep)}"${filter === value ? html` aria-current="page"` : ''}>${label}</a></li>`;
@@ -123,6 +124,7 @@ export function listPage(ctx: PageContext, filter: ListFilter, query: ListQuery,
     ctx,
     heading,
     html`<h1>${heading} <span class="small">(${matching.length})</span></h1>
+${pickupsToAnswer ? html`<p class="flash warn" role="status" data-testid="pickups-to-answer"><a href="/admin/pickups">${plural(pickupsToAnswer, 'pickup request')} to answer</a></p>` : ''}
 <ul class="filters" aria-label="Filter by status">
   ${chip('waiting', 'Waiting on you')}${STATUSES.map((st) => chip(st, ADMIN_LABELS[st]))}${chip('all', 'All')}
 </ul>

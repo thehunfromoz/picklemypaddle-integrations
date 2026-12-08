@@ -156,7 +156,7 @@ export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | O
       awaitingReturn: r.status === 'paid' && r.returned_on === null,
       invoiceOverdue: r.status === 'invoiced' && !!r.due_on && r.due_on < today && Number(r.total_cents ?? 0) - Number(r.paid_cents ?? 0) > 0,
     }))
-    .filter((b) => (filter === 'all' ? true : filter === 'waiting' ? b.status === 'collected' || b.awaitingReturn : batchUnder(b) === filter));
+    .filter((b) => (filter === 'all' ? true : filter === 'waiting' ? b.status === 'expected' || b.status === 'collected' || b.awaitingReturn : batchUnder(b) === filter));
 }
 
 export interface OrderDetail {

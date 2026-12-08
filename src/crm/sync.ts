@@ -194,7 +194,8 @@ async function loadClub(db: Db, clubId: string): Promise<ClubForCrm | null> {
   if (!club) return null;
   const { rows: batches } = await db.query<ClubForCrm['batches'][number]>(
     `SELECT b.reference, b.status, b.collected_on::text AS collected_on, b.paddle_count, b.unchanged_count, d.total_cents AS invoice_total, b.crm_deal_id
-       FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice' WHERE b.club_id = $1 ORDER BY b.created_at`,
+       FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
+      WHERE b.club_id = $1 AND b.status <> 'expected' AND b.cancel_reason IS NULL ORDER BY b.created_at`,
     [clubId],
   );
   return { ...club, batches: batches.map((b) => ({ ...b, paddle_count: Number(b.paddle_count), unchanged_count: Number(b.unchanged_count) })) };

@@ -209,7 +209,7 @@ export interface CrmBatchDeal {
   /** The day the batch was collected (YYYY-MM-DD), shown on the deal's card. */
   collectedOn: string;
   isTest: boolean;
-  status: BatchStatus;
+  status: MirroredBatchStatus;
 }
 
 export interface ClubIds {
@@ -237,7 +237,7 @@ export interface ClubForCrm {
   meeting_minutes: number | null;
   fulfilment_default: Fulfilment | null;
   fulfilment_override: Fulfilment | null;
-  batches: { reference: string; status: BatchStatus; collected_on: string; paddle_count: number; unchanged_count: number; invoice_total: number | null; crm_deal_id: string | null }[];
+  batches: { reference: string; status: MirroredBatchStatus; collected_on: string; paddle_count: number; unchanged_count: number; invoice_total: number | null; crm_deal_id: string | null }[];
 }
 
 function estimateCents(b: ClubForCrm['batches'][number], opts: ClubMapOptions): number {
@@ -289,14 +289,16 @@ export function mapClub(c: ClubForCrm, opts: ClubMapOptions = {}): { company: Cr
  * Club batches' stages. The free CRM has one deal pipeline, so they sit after the order stages in
  * the same pipeline, prefixed "Club batch:" (with a paid HubSpot plan they could move to their own).
  */
-export const CLUB_STAGES: Readonly<Record<BatchStatus, { label: string; probability: number }>> = {
+/** SCRUM-96: a box still on its way ('expected') isn't a deal yet; it is mirrored once it arrives (a rejected one, never). */
+export type MirroredBatchStatus = Exclude<BatchStatus, 'expected'>;
+export const CLUB_STAGES: Readonly<Record<MirroredBatchStatus, { label: string; probability: number }>> = {
   collected: { label: 'Club batch: collected', probability: 0.5 },
   returned: { label: 'Club batch: returned', probability: 0.8 },
   invoiced: { label: 'Club batch: invoiced', probability: 0.9 },
   paid: { label: 'Club batch: paid', probability: 1 },
   cancelled: { label: 'Club batch: cancelled', probability: 0 },
 };
-export const CLUB_STAGE_ORDER: readonly BatchStatus[] = BATCH_STATUSES;
+export const CLUB_STAGE_ORDER: readonly MirroredBatchStatus[] = BATCH_STATUSES.filter((s): s is MirroredBatchStatus => s !== 'expected');
 
 /** Every stage we own in the pipeline, in order: orders' first, then club batches'. */
 export const PIPELINE_STAGES: readonly { key: string; label: string; probability: number }[] = [

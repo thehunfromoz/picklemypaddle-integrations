@@ -686,6 +686,43 @@ members' details, so only the club's name and billing details are held here.
 - With none re-gritted, the invoice is for the return postage alone (no allowance), and the batch can't
   go back until it is paid. With a label it goes straight back, as before.
 
+## Pickup requests (SCRUM-96, decided 11 Nov, 7 Dec and 8 Dec 2026)
+
+- **Who can ask:** an Active club that has accepted an agreement and whose Method is local pickup
+  (the service area's default, or Attila's override). A club set to post, or with no Method yet, sees
+  why and is pointed to post (and to email if it is just outside the area).
+- **The request** (`POST /api/clubs/pickup`, on the club's private link, rate-limited like the page):
+  an estimated count of at least 5 paddles (agreement 4.2; fewer: email us), 1 to 5 preferred days
+  from 3 business days ahead (agreement 4.1; NSW holidays skipped) up to 56 days out, Morning /
+  Afternoon / Evening, and a note of up to 1000 characters. At most 3 open (waiting or confirmed) per
+  club; the club row is locked while a request is added, so two at once can't pass the cap.
+- **Emails:** Attila gets `alert_club_pickup` (reference and admin link only). The club gets nothing
+  for the request itself: its page shows it at once as "Waiting for us". When Attila accepts, rejects
+  or cancels, `club_pickup` goes to each of the club's contacts (billing and enquiry contact, once each).
+- **Admin:** Pickups (menu) lists requests to answer, then confirmed ones; each request's page has
+  Accept (date, the window as Attila types it, the batch's turnaround: default 10, 1 to 65), Reject
+  (a reason the club sees as typed) and, once confirmed, Cancel (optional reason). A club's page
+  lists its own requests.
+- **Agreement 7.5:** when the club has an invoice still owing more than 5 business days after it was
+  issued, the request page warns on Accept. Nothing is blocked.
+- **At the visit:** "Record the batch" on a confirmed request makes the batch (picked up, the request's
+  turnaround, the count made with the club) and closes the request as Picked up, linked to it, in one
+  transaction; the club's contacts get their receipt as for any batch. A Picked up request no longer
+  counts toward the cap.
+- **"I've posted a box"** (`POST /api/clubs/posted`): any Active club with an accepted agreement (a
+  pickup club too, agreement 5.1) gives the count (1 to 500), the day it posted (today or the last 14
+  days), the tracking number and a note. That makes a batch in the new **Expected** status (posted,
+  `posted_on` set; `collected_on` holds the posting day until arrival), and `alert_club_posted` goes to
+  Attila (reference and admin link only). At most 3 on their way per club. The club's page shows it
+  as "On its way to us".
+- **Arrival:** on the batch page Attila confirms the day it arrived, the real count, the turnaround
+  (counted from arrival) and any return label: the batch is Collected and the receipt goes to the
+  club's contacts. A box that never comes, or wasn't agreed, he rejects with a reason (`club_posted`
+  emails it to the contacts); the batch is Cancelled with the reason kept.
+- **Elsewhere:** Expected boxes are in "Waiting on you" and under Submitted on the Orders page, which
+  also flags pickup requests to answer. HubSpot doesn't mirror an Expected box (no new deal stage, so
+  no setup run is needed); it becomes a deal once it has arrived.
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

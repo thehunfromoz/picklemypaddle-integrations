@@ -352,3 +352,29 @@ test('the club link counters open from one line and close with the Close button'
   await page.getByTestId('link-requests-toggle').getByRole('button', { name: 'Close' }).click();
   await expect(table).toBeHidden();
 });
+
+// SCRUM-96: a club's pickup request, answered from the Pickups page on a desktop and a phone.
+test('accepts a pickup request from the Pickups page', async ({ page }, testInfo) => {
+  const reference = testInfo.project.name === 'phone' ? 'PMPR-PHANE' : 'PMPR-DESKT';
+  await page.goto('/admin');
+  await summary(page, '☰ Menu').click();
+  await page.getByRole('link', { name: 'Pickups' }).click();
+  await expect(page.getByRole('heading', { name: 'To answer' })).toBeVisible();
+  await page.getByRole('link', { name: reference }).click();
+  await expect(page.locator('h1')).toContainText(reference);
+  await expect(page.locator('h1 .badge')).toHaveText('To answer');
+  await page.getByLabel(/Time window/).fill('9:00 to 10:30');
+  await page.getByRole('button', { name: 'Accept and email the club' }).click();
+  await expect(page.getByRole('status')).toHaveText('Accepted: the club’s contacts are emailed within a minute.');
+  await expect(page.locator('h1 .badge')).toHaveText('Confirmed');
+  await expect(page.getByTestId('confirmed-for')).toContainText('9:00 to 10:30');
+  await summary(page, 'Cancel this pickup').click();
+  await expect(page.getByRole('button', { name: 'Cancel and email the club' })).toBeVisible();
+  // At the visit: the count with the club makes the batch, and the request is Picked up.
+  await page.getByLabel(/Paddles counted with the club/).fill('11');
+  await page.getByRole('button', { name: 'Record the batch' }).click();
+  await expect(page.getByRole('status')).toHaveText('Batch recorded.');
+  await expect(page.locator('h1 .badge').first()).toHaveText('Collected');
+  await page.goto(`/admin/pickups/${reference}`);
+  await expect(page.locator('h1 .badge')).toHaveText('Picked up');
+});

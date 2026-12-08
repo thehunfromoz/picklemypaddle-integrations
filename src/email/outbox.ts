@@ -91,6 +91,9 @@ export interface EmailPayload {
   clubLinkReason?: 'sent' | 'replaced' | 'requested' | 'welcome' | 'batch';
   /** SCRUM-111: with clubLinkReason 'batch', the batch just picked up or received (batches.id). */
   batchId?: string;
+  /** SCRUM-96: the pickup request this email or alert is about (club_requests.reference), and what happened. */
+  pickupReference?: string;
+  pickupEvent?: 'accepted' | 'rejected' | 'cancelled';
 }
 
 // ── Allow-list ────────────────────────────────────────────────────────────────
@@ -185,16 +188,25 @@ export async function enqueueClubLinkEmails(
   reason: NonNullable<EmailPayload['clubLinkReason']>,
   extra: Pick<EmailPayload, 'batchId'> = {},
 ): Promise<number> {
+  return enqueueClubContactsEmail(q, clubId, 'club_link', now, { clubLinkReason: reason, ...extra });
+}
+
+/**
+ * Queues a club email, inside the caller's transaction, to each of the club's contacts: the billing
+ * contact and the enquiry's contact, once if they're the same address (SCRUM-95's club link, and
+ * SCRUM-96's pickup emails). Returns how many were queued.
+ */
+export async function enqueueClubContactsEmail(q: Queryable, clubId: string, template: TemplateName, now: Date, payload: EmailPayload): Promise<number> {
   const { rows } = await q.query<{ id: string }>(
     `INSERT INTO outbox (kind, club_id, template, recipient, payload, next_attempt_at, created_at, updated_at)
-     SELECT 'email', c.id, 'club_link', r.email, $2::jsonb, $3::timestamptz, $3::timestamptz, $3::timestamptz
+     SELECT 'email', c.id, $4::text, r.email, $2::jsonb, $3::timestamptz, $3::timestamptz, $3::timestamptz
        FROM clubs c
        CROSS JOIN LATERAL (
          SELECT DISTINCT ON (lower(e)) e AS email FROM unnest(ARRAY[c.billing_email, c.contact_email]) AS e WHERE e IS NOT NULL ORDER BY lower(e)
        ) r
       WHERE c.id = $1::uuid
      RETURNING id`,
-    [clubId, JSON.stringify({ clubLinkReason: reason, ...extra } satisfies EmailPayload), now],
+    [clubId, JSON.stringify(payload), now, template],
   );
   return rows.length;
 }
@@ -550,8 +562,9 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   // SCRUM-111: the email for a batch just picked up or received, the club's record that we have the paddles.
   let batchReceived: TemplateContext['batchReceived'];
   if (payload.batchId) {
-    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null }>(
-      `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on
+    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null; posted_on: string | null; cancel_reason: string | null }>(
+      `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on,
+              posted_on::text AS posted_on, cancel_reason
          FROM batches WHERE id = $1 AND club_id = $2`,
       [payload.batchId, row.club_id],
     );
@@ -565,7 +578,33 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
     batchReceived = {
       reference: b.reference, method: b.method, paddles: Number(b.paddle_count), on: b.collected_on, turnaroundDays,
       // As the club page works it out (clubs.ts expectedBackBy): none once back or cancelled.
-      expectedBackBy: b.returned_on || b.status === 'returned' || b.status === 'cancelled' ? null : backInPostBy(b.collected_on, turnaroundDays),
+      expectedBackBy: b.returned_on || b.status === 'returned' || b.status === 'cancelled' || b.status === 'expected' ? null : backInPostBy(b.collected_on, turnaroundDays),
+      // SCRUM-96: a box the club posted, and why it was rejected (for club_posted and its alert).
+      postedOn: b.posted_on,
+      cancelReason: b.cancel_reason,
+    };
+  }
+  // SCRUM-96: a pickup request, for its alert or the club's email about it.
+  let pickup: TemplateContext['pickup'];
+  if (payload.pickupReference) {
+    const { rows: ps } = await db.query<{ reference: string; status: string; paddle_estimate: number; pickup_on: string | null; pickup_window: string | null; turnaround_days: number | null; reason: string | null }>(
+      `SELECT reference, status, paddle_estimate, pickup_on::text AS pickup_on, pickup_window, turnaround_days, reason
+         FROM club_requests WHERE reference = $1 AND club_id = $2`,
+      [payload.pickupReference, row.club_id],
+    );
+    const p = ps[0];
+    if (!p) {
+      await settle(db, row.id, { state: 'failed', error: 'pickup_missing' }, now);
+      return 'failed';
+    }
+    pickup = {
+      reference: p.reference,
+      event: payload.pickupEvent ?? 'requested',
+      paddles: Number(p.paddle_estimate),
+      on: p.pickup_on,
+      window: p.pickup_window,
+      turnaroundDays: p.turnaround_days === null ? null : Number(p.turnaround_days),
+      reason: p.reason,
     };
   }
   // The billing contact is greeted by their name; anyone else (the enquiry's contact) by theirs.
@@ -573,14 +612,21 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   const ctx: TemplateContext = {
     test: !settings.isProduction,
     siteUrl: settings.siteUrl,
-    firstName: firstName((clubLink && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
+    firstName: firstName(((clubLink || pickup || batchReceived) && isBilling ? club.billing_name : null) ?? club.contact_name ?? club.billing_name ?? club.name),
     club: { name: club.name },
-    enquiry: !agreement && !clubLink,
+    enquiry: !agreement && !clubLink && !pickup && !batchReceived,
+    pickup,
     agreement,
     clubLink,
     batchReceived,
     duplicate: payload.duplicate,
-    adminUrl: settings.adminUrl ? `${settings.adminUrl}/admin/clubs/${row.club_id}` : null,
+    adminUrl: settings.adminUrl
+      ? pickup
+        ? `${settings.adminUrl}/admin/pickups/${pickup.reference}`
+        : batchReceived
+          ? `${settings.adminUrl}/admin/batches/${batchReceived.reference}`
+          : `${settings.adminUrl}/admin/clubs/${row.club_id}`
+      : null,
   };
   try {
     const email = render(row.template, ctx);

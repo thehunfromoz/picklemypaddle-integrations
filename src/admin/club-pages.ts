@@ -17,6 +17,8 @@ import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } 
 import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_LOG_PER_DAY, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay, type LoggedLinkRequest } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
+import { pickupRows } from './pickup-pages.js';
+import type { PickupRequest } from '../clubs/pickups.js';
 
 const csrfField = (ctx: PageContext) => html`<input type="hidden" name="_csrf" value="${ctx.admin.csrf}">`;
 const flashBox = (flash?: Flash) =>
@@ -24,7 +26,7 @@ const flashBox = (flash?: Flash) =>
 const testBadge = (isTest: boolean) => (isTest ? html` <span class="badge test">TEST</span>` : '');
 const clubBadge = (c: Club) => html`<span class="badge${c.status === 'lead' || c.status === 'meeting' || c.status === 'agreement_sent' ? ' due' : ''}">${STATUS_LABELS[c.status]}</span>`;
 
-const BATCH_BADGE: Record<BatchStatus, string> = { collected: 'due', returned: '', invoiced: 'due', paid: '', cancelled: '' };
+const BATCH_BADGE: Record<BatchStatus, string> = { expected: 'due', collected: 'due', returned: '', invoiced: 'due', paid: '', cancelled: '' };
 /** A paid batch that hasn't gone back yet is still the admin's to do (SCRUM-102: the club pays before its batch is returned). */
 const toReturn = (b: Pick<Batch, 'status' | 'returnedOn'>) => b.status === 'paid' && !b.returnedOn;
 const batchBadge = (b: Pick<Batch, 'status' | 'returnedOn'>) =>
@@ -334,7 +336,7 @@ ${
 }`;
 }
 
-export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = []): string {
+export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = [], pickups: PickupRequest[] = []): string {
   return layout(
     ctx,
     club.name,
@@ -349,6 +351,8 @@ ${pipelineSection(ctx, club)}
 ${fulfilmentSection(ctx, club)}
 ${agreementSection(ctx, club, agreements, live, today)}
 ${linkSection(ctx, club, linkEvents)}
+${club.status === 'active' || pickups.length ? html`<h2>Pickup requests</h2>
+${pickups.length ? pickupRows(pickups, false) : html`<p class="empty">No pickup requests yet. The club asks from its private page${effectiveFulfilment(club) === 'local' ? '' : ' once Method is local pickup'}.</p>`}` : ''}
 
 <h2>Batches</h2>
 ${batches.length ? batchRows(batches, false, today) : html`<p class="empty">No batches yet.</p>`}
@@ -507,10 +511,14 @@ ${flashBox(flash)}
 <h1><span class="ref">${b.reference}</span> ${batchBadge(b)}${overdueBadge(b, today)}</h1>
 <dl class="facts">
   <dt>Club</dt><dd><a href="/admin/clubs/${b.clubId}">${b.clubName}</a></dd>
-  <dt>${b.method === 'post' ? 'Received by post' : 'Picked up'}</dt><dd>${calendarDay(b.collectedOn)}: ${b.paddleCount} ${b.paddleCount === 1 ? 'paddle' : 'paddles'}</dd>
-  <dt>Turnaround</dt><dd>${b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS} business days${b.turnaroundDays === null ? ' (the default: recorded before turnarounds were kept)' : ''}${
+  ${b.status === 'expected'
+    ? html`<dt>Posted by the club</dt><dd>${calendarDay(b.postedOn ?? b.collectedOn)}: ${b.paddleCount} ${b.paddleCount === 1 ? 'paddle' : 'paddles'} (their count)</dd>`
+    : html`<dt>${b.method === 'post' ? 'Received by post' : 'Picked up'}</dt><dd>${calendarDay(b.collectedOn)}: ${b.paddleCount} ${b.paddleCount === 1 ? 'paddle' : 'paddles'}</dd>`}
+  ${b.postedOn && b.status !== 'expected' ? html`<dt>Posted by the club</dt><dd>${calendarDay(b.postedOn)}</dd>` : ''}
+  ${b.cancelReason ? html`<dt>Rejected</dt><dd>${b.cancelReason}</dd>` : ''}
+  ${b.status === 'expected' ? '' : html`<dt>Turnaround</dt><dd>${b.turnaroundDays ?? TURNAROUND_BUSINESS_DAYS} business days${b.turnaroundDays === null ? ' (the default: recorded before turnarounds were kept)' : ''}${
     expectedBackBy(b) ? `: expected back by ${calendarDay(expectedBackBy(b)!)}` : ''
-  }</dd>
+  }</dd>`}
   ${b.inboundTracking ? html`<dt>Tracking to us</dt><dd>${b.inboundTracking}</dd>` : ''}
   ${b.method === 'post' ? html`<dt>Return label</dt><dd data-testid="return-label-fact">${b.returnLabel ? 'The club included a prepaid return label' : 'None: we post it back'}${
     b.status === 'collected'
@@ -524,7 +532,25 @@ ${flashBox(flash)}
   ${b.invoice ? html`<dt>Invoice</dt><dd><a href="/admin/documents/${b.invoice.number}">${b.invoice.number}</a>, ${dollars(b.invoice.totalCents)}${b.invoice.dueOn ? `, due ${documentDate(b.invoice.dueOn)}` : ', due before the batch goes back'}</dd>` : ''}
 </dl>
 ${
-  b.status === 'collected'
+  b.status === 'expected'
+    ? html`<details class="action" open><summary>The box arrived</summary>
+<form method="post" action="/admin/batches/${b.reference}/arrived">
+  ${csrfField(ctx)}
+  <label>Arrived on<input type="date" name="arrivedOn" required min="${b.postedOn ?? b.collectedOn}" max="${today}" value="${today}"></label>
+  <label>Paddles in the box (1 to ${MAX_BATCH_PADDLES})<input name="paddleCount" required inputmode="numeric" pattern="\\d{1,3}" value="${b.paddleCount}"></label>
+  <label>Turnaround: business days to get it back (${TURNAROUND_MIN} to ${TURNAROUND_MAX}; counts from arrival; can’t be changed later)
+  <input type="number" name="turnaround" min="${TURNAROUND_MIN}" max="${TURNAROUND_MAX}" step="1" value="${TURNAROUND_BUSINESS_DAYS}" required inputmode="numeric"></label>
+  <label class="check"><input type="checkbox" name="returnLabel" value="yes" data-testid="arrival-return-label"> The club included a prepaid return label</label>
+  <p class="small">The batch becomes Collected and the club’s contacts are emailed their receipt, as for a batch you record.</p>
+  <button type="submit">Confirm it arrived</button>
+</form></details>
+<details class="action"><summary>It isn’t coming, or wasn’t agreed: reject</summary>
+<form method="post" action="/admin/batches/${b.reference}/reject-box">
+  ${csrfField(ctx)}
+  <label>Reason (the club’s contacts are emailed it as you type it)<textarea name="reason" required maxlength="500" rows="3"></textarea></label>
+  <button type="submit" class="danger">Reject and email the club</button>
+</form></details>`
+    : b.status === 'collected'
     ? html`<details class="action" open><summary>Re-gritted: invoice the club</summary>
 <form method="post" action="/admin/batches/${b.reference}/invoice">
   ${csrfField(ctx)}
