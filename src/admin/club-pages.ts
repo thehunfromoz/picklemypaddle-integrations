@@ -2,7 +2,9 @@
  * The admin's club pages (SCRUM-85): clubs and their billing details, each club's batches, and a
  * batch's page, where it is invoiced, paid, returned or cancelled.
  */
-import { BATCH_STATUS_LABELS, effectiveFulfilment, expectedBackBy, postcodeFromAddress, POSTAGE_ALLOWANCE_MIN, isOverdue, MAX_BATCH_PADDLES, MAX_TRACKING, MAX_CLUB_NOTE, type Batch, type BatchEmail, type BatchStatus, type Club, type ClubStatus } from '../clubs/clubs.js';
+import { versionByNumber } from '../clubs/agreement-versions.js';
+import { FREE_RETURN_MIN_REGRITTED, RETURN_POSTAGE_FROM_LABEL, RETURN_POSTAGE_FROM_VERSION, returnPostageCase } from '../clubs/return-postage.js';
+import { BATCH_STATUS_LABELS, MAX_RETURN_POSTAGE_REASON, effectiveFulfilment, expectedBackBy, postcodeFromAddress, POSTAGE_ALLOWANCE_MIN, isOverdue, MAX_BATCH_PADDLES, MAX_TRACKING, MAX_CLUB_NOTE, type Batch, type BatchEmail, type BatchStatus, type Club, type ClubStatus } from '../clubs/clubs.js';
 import type { AgreementVersion } from '../clubs/agreement-versions.js';
 import { BULK_AGREEMENT_STATUSES, MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type AgreementStanding, type ClubAgreement } from '../clubs/agreements.js';
 import { MOVES } from '../clubs/leads.js';
@@ -360,6 +362,7 @@ ${
   </label>
   <label>Received on (the day it was picked up or arrived)<input type="date" name="collectedOn" required max="${today}" value="${today}"></label>
   <label>Tracking number for the box to us (post only, optional)<input name="inboundTracking" maxlength="${MAX_TRACKING}" autocomplete="off"></label>
+  <label class="check"><input type="checkbox" name="returnLabel" value="yes" data-testid="return-label"> The club included a prepaid return label (post only)</label>
   <label>Number of paddles (1 to ${MAX_BATCH_PADDLES})<input name="paddleCount" required inputmode="numeric" pattern="\\d{1,3}"></label>
   <label>Turnaround: business days to get it back (${TURNAROUND_MIN} to ${TURNAROUND_MAX}; can’t be changed later)
   <input type="number" name="turnaround" min="${TURNAROUND_MIN}" max="${TURNAROUND_MAX}" step="1" value="${TURNAROUND_BUSINESS_DAYS}" required inputmode="numeric"></label>
@@ -463,8 +466,39 @@ ${
 }`;
 }
 
-export function batchPage(ctx: PageContext, b: Batch, today: string, flash?: Flash, emails: BatchEmail[] = [], pays?: BatchPayments): string {
+const agreementLabel = (n: number) => versionByNumber(n)?.label ?? `v${n}`;
+
+/** SCRUM-115: the return postage facts the batch page shows (see returnPostageFacts). */
+export interface ReturnPostageView {
+  acceptedVersion: number | null;
+  standard: { cents: number } | { reason: string };
+}
+
+/**
+ * SCRUM-115: what the invoice form says about return postage, and its fields when the club would pay
+ * it (posted, no label, agreement 0.6 or later, if fewer than 2 paddles turn out re-gritted).
+ */
+function returnPostageFields(b: Batch, rp: ReturnPostageView | undefined): Html | string {
+  if (b.method !== 'post') return '';
+  if (b.returnLabel) return html`<p class="small">The club included a prepaid return label: no return postage is charged.</p>`;
+  const onOld = (rp?.acceptedVersion ?? 0) < RETURN_POSTAGE_FROM_VERSION;
+  if (onOld) {
+    return html`<p class="flash warn" data-testid="old-agreement-postage">This club ${rp?.acceptedVersion ? html`has accepted agreement ${agreementLabel(rp.acceptedVersion)}` : 'hasn’t accepted an agreement'}, before ${RETURN_POSTAGE_FROM_LABEL}: the return postage is ours even if fewer than ${FREE_RETURN_MIN_REGRITTED} paddles are re-gritted. Send it the latest agreement to change that.</p>`;
+  }
+  const std = rp && 'cents' in rp.standard ? rp.standard.cents : null;
+  return html`<fieldset data-testid="return-postage"><legend>Return postage (agreement 5.3A)</legend>
+  <p class="small">Charged only if fewer than ${FREE_RETURN_MIN_REGRITTED} paddles are re-gritted: the club has no return label. ${
+    std !== null ? html`The standard price for ${b.paddleCount} ${b.paddleCount === 1 ? 'paddle' : 'paddles'} is <strong>${dollars(std)}</strong>; leave the amount empty to charge that.` : html`The standard price can’t be worked out (${rp && 'reason' in rp.standard ? rp.standard.reason : 'no postcode'}): enter it.`
+  }</p>
+  <label>Return postage, A$ (optional)<input name="returnPostage" inputmode="decimal" pattern="\\d{1,3}(\\.\\d{1,2})?" autocomplete="off"></label>
+  <label>Reason, if it isn’t the standard price<input name="returnPostageReason" maxlength="${MAX_RETURN_POSTAGE_REASON}" autocomplete="off"></label>
+</fieldset>`;
+}
+
+export function batchPage(ctx: PageContext, b: Batch, today: string, flash?: Flash, emails: BatchEmail[] = [], pays?: BatchPayments, rp?: ReturnPostageView): string {
   const charged = b.paddleCount - b.unchangedCount;
+  // SCRUM-115: with every paddle unchanged, the club still owes the return postage (no label, agreement 0.6+).
+  const postageOwedIfNone = returnPostageCase({ method: b.method, returnLabel: b.returnLabel, regritted: 0 }, rp?.acceptedVersion ?? null) === 'charged';
   return layout(
     ctx,
     b.reference,
@@ -478,6 +512,12 @@ ${flashBox(flash)}
     expectedBackBy(b) ? `: expected back by ${calendarDay(expectedBackBy(b)!)}` : ''
   }</dd>
   ${b.inboundTracking ? html`<dt>Tracking to us</dt><dd>${b.inboundTracking}</dd>` : ''}
+  ${b.method === 'post' ? html`<dt>Return label</dt><dd data-testid="return-label-fact">${b.returnLabel ? 'The club included a prepaid return label' : 'None: we post it back'}${
+    b.status === 'collected'
+      ? html` <form class="inline" method="post" action="/admin/batches/${b.reference}/return-label">${csrfField(ctx)}<input type="hidden" name="returnLabel" value="${b.returnLabel ? 'no' : 'yes'}"><button type="submit" class="secondary">${b.returnLabel ? 'No label after all' : 'The club included one'}</button></form>`
+      : ''
+  }</dd>` : ''}
+  ${b.returnPostageReason ? html`<dt>Return postage changed</dt><dd>${b.returnPostageReason}</dd>` : ''}
   ${b.returnTracking ? html`<dt>Tracking back to the club</dt><dd>${b.returnTracking}</dd>` : ''}
   ${b.returnedOn ? html`<dt>Returned</dt><dd>${calendarDay(b.returnedOn)}</dd>` : ''}
   ${b.unchangedCount ? html`<dt>Unchanged</dt><dd>${b.unchangedCount} not re-gritted (not charged), ${charged} re-gritted</dd>` : ''}
@@ -497,17 +537,22 @@ ${
         ? html`<p class="small">Fewer than ${POSTAGE_ALLOWANCE_MIN} paddles: no postage is taken off the invoice (agreement 5.3).</p>`
         : ''
   }
+  ${returnPostageFields(b, rp)}
   <p class="small">This issues the invoice for the paddles re-gritted, at the club price on today’s terms, and emails it to the club’s billing contact. The club pays before the batch goes back (agreement 7.3). An invoice can’t be edited afterwards: a mistake needs a credit note.</p>
   <button type="submit">Invoice the club</button>
 </form></details>
-<details class="action"><summary>Every paddle came back unchanged: return with no invoice</summary>
+${
+  postageOwedIfNone
+    ? html`<p class="small" data-testid="postage-owed-note">If every paddle came back unchanged, the club still pays the return postage (no label, agreement 5.3A): invoice it above with all ${b.paddleCount} as unchanged, and the batch goes back once it is paid.</p>`
+    : html`<details class="action"><summary>Every paddle came back unchanged: return with no invoice</summary>
 <form method="post" action="/admin/batches/${b.reference}/return">
   ${csrfField(ctx)}
   <input type="hidden" name="unchangedCount" value="${b.paddleCount}">
   <label>Returned on<input type="date" name="returnedOn" required min="${b.collectedOn}" max="${today}" value="${today}"></label>
   ${returnTrackingField(b)}
   <button type="submit" class="secondary">Return, nothing to invoice</button>
-</form></details>
+</form></details>`
+}
 <form method="post" action="/admin/batches/${b.reference}/cancel">
   ${csrfField(ctx)}
   <button type="submit" class="danger">Cancel this batch</button>

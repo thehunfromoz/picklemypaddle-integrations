@@ -97,11 +97,16 @@ export function clubInvoiceAmounts(
   treatment: TaxTreatment,
   /** The club's postage to us, which we allow off a posted batch of 6 or more (SCRUM-102): taken off before GST. */
   postageAllowanceCents = 0,
+  /** SCRUM-115: return postage the club pays (fewer than 2 paddles re-gritted, agreement 0.6 5.3A): added before GST. */
+  returnPostageCents = 0,
 ): { subtotalCents: number; gstCents: number; totalCents: number } {
-  if (!Number.isInteger(paddles) || paddles < 1) throw new Error('a club invoice is for at least one paddle');
+  if (!Number.isInteger(returnPostageCents) || returnPostageCents < 0) throw new Error('the return postage is a whole number of cents, 0 or more');
+  // An invoice is for at least one paddle, or (SCRUM-115) for the return postage alone.
+  if (!Number.isInteger(paddles) || paddles < (returnPostageCents > 0 ? 0 : 1)) throw new Error('a club invoice is for at least one paddle, or for return postage');
   if (treatment === 'gst_inclusive') throw new Error('club invoices are never GST-inclusive');
-  if (!Number.isInteger(postageAllowanceCents) || postageAllowanceCents < 0 || postageAllowanceCents >= paddles * remitPerPaddleCents) throw new Error('the postage allowance must be less than the paddles’ price');
-  const subtotalCents = paddles * remitPerPaddleCents - postageAllowanceCents;
+  const paddlesCents = paddles * remitPerPaddleCents;
+  if (!Number.isInteger(postageAllowanceCents) || postageAllowanceCents < 0 || (postageAllowanceCents > 0 && postageAllowanceCents >= paddlesCents)) throw new Error('the postage allowance must be less than the paddles’ price');
+  const subtotalCents = paddlesCents - postageAllowanceCents + returnPostageCents;
   const gstCents = treatment === 'gst_exclusive' ? Math.round((subtotalCents * GST_PERCENT) / 100) : 0;
   return { subtotalCents, gstCents, totalCents: subtotalCents + gstCents };
 }

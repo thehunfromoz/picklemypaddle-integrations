@@ -668,6 +668,22 @@ members' details, so only the club's name and billing details are held here.
   280 rows; the counts still count every request. The nightly job drops days past 14. No IP address.
 - The privacy page mentions this log (site).
 
+## Return postage on posted club batches (SCRUM-115, decided 8 Dec 2026)
+
+- We pay the postage back to the club when at least 2 paddles in the batch were re-gritted. When fewer
+  were (one, or none), the club pays it, unless it put a prepaid return label in the box. Pickup batches
+  have no postage. The rule is `returnPostageCase` in `src/clubs/return-postage.ts`.
+- Only for clubs that have accepted agreement **0.6** or later (its new 5.3A). Agreement 0.5 promised we
+  pay for every batch, so a club still on it keeps that: its posted batches show a warning, and the
+  latest agreement can be sent from the Clubs list.
+- "The club included a prepaid return label" is a tick box when recording a posted batch, shown on the
+  batch page and changeable until the batch is invoiced or returned.
+- With 1 paddle re-gritted, the invoice gets a "Return postage" line: Australia Post's standard price
+  for the batch's paddles to the club's postcode on the invoice date. A different amount needs a reason,
+  kept with the batch. The 6+ postage allowance still comes off the paddle.
+- With none re-gritted, the invoice is for the return postage alone (no allowance), and the batch can't
+  go back until it is paid. With a label it goes straight back, as before.
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

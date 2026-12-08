@@ -16,6 +16,7 @@ import { v0_2 } from './agreements/v0.2.js';
 import { v0_3 } from './agreements/v0.3.js';
 import { v0_4 } from './agreements/v0.4.js';
 import { v0_5 } from './agreements/v0.5.js';
+import { v0_6 } from './agreements/v0.6.js';
 
 export type AgreementBlock = { p: string } | { list: string[] };
 export interface AgreementSection {
@@ -36,7 +37,7 @@ export interface AgreementVersion {
 }
 
 /** Oldest first. A new version is appended, with the next number. */
-export const AGREEMENT_VERSIONS: readonly AgreementVersion[] = [v0_1, v0_2, v0_3, v0_4, v0_5];
+export const AGREEMENT_VERSIONS: readonly AgreementVersion[] = [v0_1, v0_2, v0_3, v0_4, v0_5, v0_6];
 
 export const versionByNumber = (n: number, versions: readonly AgreementVersion[] = AGREEMENT_VERSIONS) => versions.find((v) => v.version === n) ?? null;
 
