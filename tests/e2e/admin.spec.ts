@@ -24,11 +24,12 @@ test('walks an order from Submitted to Completed', async ({ page, request }) => 
   await expect(page.getByText('Signed in through Tailscale as E2E Admin')).toBeVisible();
 
   await page.goto('/admin/orders?status=submitted');
-  const first = page.locator('ul.orders a').first();
-  const reference = (await first.locator('.ref').textContent())!.trim();
+  // SCRUM-113: the Orders page is a table; newest first.
+  const first = page.getByTestId('order-row').first();
+  const reference = (await first.locator('a.ref').textContent())!.trim();
   expect(reference).toMatch(/^PMP-[A-Z0-9]{5}$/);
   await expect(first.locator('.badge.test')).toHaveText('TEST');
-  await first.click();
+  await first.locator('a.ref').click();
   await expect(page.locator('h1')).toContainText(reference);
 
   // The photos load through the admin's own route.
@@ -92,9 +93,33 @@ test('walks an order from Submitted to Completed', async ({ page, request }) => 
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+// SCRUM-113: the Orders table's who-boxes, search and page size work in the browser, and fit a phone.
+test('the Orders table: who-boxes, search and rows per page', async ({ page }) => {
+  await page.goto('/admin/orders?status=all');
+  const reference = (await page.getByTestId('order-row').first().locator('a.ref').textContent())!.trim();
+  await expect(page.getByTestId('who-individuals')).toBeChecked();
+  await expect(page.getByTestId('who-clubs')).toBeChecked();
+
+  await page.getByTestId('order-search').fill(reference.slice(4).toLowerCase());
+  await page.getByTestId('page-size').selectOption('25');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.locator('table.orders a.ref')).toHaveText([reference]);
+  await expect(page.getByTestId('page-size')).toHaveValue('25');
+
+  await page.getByTestId('who-individuals').uncheck();
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByText('Nothing here.')).toBeVisible();
+
+  await page.goto('/admin/orders?status=all');
+  await page.getByRole('link', { name: 'Paddles' }).click();
+  await expect(page.locator('th[aria-sort="ascending"]')).toContainText('Paddles');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
 test('refuses a rejection without a reason, in the browser and on the server', async ({ page }) => {
   await page.goto('/admin/orders?status=submitted');
-  await page.locator('ul.orders a').first().click();
+  await page.getByTestId('order-row').first().locator('a.ref').click();
   await summary(page, 'Move to Rejected').click();
   // The browser's own check stops an empty reason ...
   await page.getByRole('button', { name: 'Move to Rejected' }).click();

@@ -9,6 +9,8 @@ import type { TaxTreatment } from '../pricing/terms.js';
 import type { Db } from '../db/db.js';
 import { addBusinessDays, promiseState, sydneyDate } from '../orders/dates.js';
 import type { OrderStatus } from '../orders/model.js';
+import type { BatchStatus } from '../clubs/model.js';
+import { batchUnder, type ListedBatch } from './order-list.js';
 import { promiseOf } from '../orders/queue.js';
 import { REVIEW_REMINDER_DAYS } from '../orders/review-reminder.js';
 
@@ -41,6 +43,8 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
 
 export interface ListedOrder {
   reference: string;
+  /** SCRUM-113: the customer's name, shown and searched on the Orders page. */
+  name: string;
   createdAt: Date;
   status: OrderStatus;
   statusChangedAt: Date;
@@ -72,6 +76,7 @@ export function replyOverdue(status: OrderStatus, createdAt: Date, now: Date): b
 export async function listOrders(db: Db, statuses: readonly OrderStatus[], now: Date, opts: { withPaymentProblems?: boolean } = {}): Promise<ListedOrder[]> {
   const { rows } = await db.query<{
     reference: string;
+    name: string;
     created_at: Date;
     status: OrderStatus;
     status_changed_at: Date;
@@ -83,7 +88,7 @@ export async function listOrders(db: Db, statuses: readonly OrderStatus[], now: 
     payment_problem: string | null;
     accepted_at: Date | null;
   }>(
-    `SELECT o.reference, o.created_at, o.status, o.status_changed_at, o.is_test,
+    `SELECT o.reference, o.name, o.created_at, o.status, o.status_changed_at, o.is_test,
             o.arrived_on::text AS arrived_on, o.promise_on::text AS promise_on,
             (SELECT r.permission FROM reviews r WHERE r.order_id = o.id) AS review_permission,
             (SELECT count(*) FROM paddles p WHERE p.order_id = o.id)::int AS paddles,
@@ -102,6 +107,7 @@ export async function listOrders(db: Db, statuses: readonly OrderStatus[], now: 
     const statusChangedAt = new Date(r.status_changed_at);
     return {
       reference: r.reference,
+      name: r.name,
       createdAt,
       status: r.status,
       statusChangedAt,
@@ -118,6 +124,39 @@ export async function listOrders(db: Db, statuses: readonly OrderStatus[], now: 
           : null,
     };
   });
+}
+
+/**
+ * SCRUM-113: club batches for the Orders page, under the same status filter as the orders: a batch
+ * counts under the closest order status (batchUnder). "Waiting on you" lists batches to re-grit
+ * (Collected) and to take back (Paid, not returned yet).
+ */
+export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | OrderStatus, now: Date): Promise<ListedBatch[]> {
+  const { rows } = await db.query<{
+    reference: string; club_name: string; is_test: boolean; status: BatchStatus; created_at: Date; status_changed_at: Date;
+    paddle_count: number; returned_on: string | null; due_on: string | null; total_cents: number | null; paid_cents: number | null;
+  }>(
+    `SELECT b.reference, c.name AS club_name, c.is_test, b.status, b.created_at, b.status_changed_at, b.paddle_count,
+            b.returned_on::text AS returned_on, d.due_on::text AS due_on, d.total_cents,
+            (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS paid_cents
+       FROM batches b JOIN clubs c ON c.id = b.club_id
+       LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'`,
+  );
+  const today = sydneyDate(now);
+  return rows
+    .map((r) => ({
+      reference: r.reference,
+      clubName: r.club_name,
+      isTest: r.is_test,
+      status: r.status,
+      createdAt: new Date(r.created_at),
+      statusChangedAt: new Date(r.status_changed_at),
+      paddles: Number(r.paddle_count),
+      returnedOn: r.returned_on,
+      awaitingReturn: r.status === 'paid' && r.returned_on === null,
+      invoiceOverdue: r.status === 'invoiced' && !!r.due_on && r.due_on < today && Number(r.total_cents ?? 0) - Number(r.paid_cents ?? 0) > 0,
+    }))
+    .filter((b) => (filter === 'all' ? true : filter === 'waiting' ? b.status === 'collected' || b.awaitingReturn : batchUnder(b) === filter));
 }
 
 export interface OrderDetail {

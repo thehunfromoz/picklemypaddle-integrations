@@ -640,6 +640,24 @@ members' details, so only the club's name and billing details are held here.
   or a connection, so a flood adds to a number, not rows. The Clubs page shows the last 14 days; the
   daily job drops older ones.
 
+## The Orders page: orders and club batches in one table (SCRUM-113, decided 8 Dec 2026)
+
+- The admin Orders page lists individual orders **and** club batches. "Individuals" and "Clubs" tick
+  boxes (both ticked by default) choose which.
+- A batch counts under the closest order status in the status filters: Collected → In queue,
+  Invoiced → Accepted, Paid → Paid, Returned → Completed, Cancelled → Withdrawn. "Waiting on you" also
+  lists Collected batches (to re-grit) and Paid batches not yet back ("To take back"). The Status column
+  shows the batch's own status. A batch paid after it came back (the flow before SCRUM-102) counts
+  under Completed.
+- Columns: Type, Reference, Customer or club, Paddles, Status, Created, Last action (the last status
+  change), Flags. Newest first by default; every column heading sorts, and again reverses.
+- 10 rows a page by default (25, 50 or 100), with page links. The warning lines count every order under
+  the status filter, whatever the page, search or tick boxes, so a search never hides an alert.
+- The search matches part of a reference, a customer's name or a club's name, ignoring case.
+- Everything is in the URL (no script needed). A bad sort, size, page or tick-box value falls back to
+  the default; an unknown status is still a 404. The rows are built and sorted in
+  `src/admin/order-list.ts`.
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned
