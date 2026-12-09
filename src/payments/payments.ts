@@ -268,7 +268,7 @@ export async function recordRefund(deps: PaymentDeps, charge: Charge): Promise<b
     if (payment.document_id && !payment.problem) {
       await recordCardRefund(q, {
         paymentId: String(payment.id), documentId: String(payment.document_id), paymentIntentId: charge.payment_intent,
-        addedCents: added, totalRefundedCents: charge.amount_refunded, full, now,
+        totalRefundedCents: charge.amount_refunded, full, now,
       });
     }
     const note = added > 0 ? await issueCreditNote(q, { paymentId: String(payment.id), cents: added, full, seller: deps.seller ?? DEFAULT_SELLER, now }) : null;

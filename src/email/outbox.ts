@@ -76,6 +76,8 @@ export interface EmailPayload {
   problem?: string;
   /** Payment alert for a club batch: a card payment was refunded in Stripe. */
   refund?: boolean;
+  /** SCRUM-101: Stripe's refunded total went down; nothing was changed and Attila should check. */
+  refundCheck?: boolean;
   /** Review alert: whether the customer allowed quoting (SCRUM-33). */
   permission?: boolean;
   /** SCRUM-84: the receipt or credit note the email links (documents.id). */
@@ -466,6 +468,7 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
       : undefined,
     problem: payload.problem,
     refund: payload.refund,
+    refundCheck: payload.refundCheck,
     adminUrl: settings.adminUrl ? `${settings.adminUrl}/admin/batches/${batch.reference}` : null,
   };
   try {

@@ -4,8 +4,8 @@
  * recovers when HubSpot loses a record or a sync crashes before saving the IDs.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cancelBatch, createBatch, createClub, invoiceBatch, updateClub, type ClubInput } from '../src/clubs/clubs.js';
-import { recordClubPayment } from '../src/clubs/payments.js';
+import { cancelBatch, createBatch, createClub, invoiceBatch, returnBatch, updateClub, type ClubInput } from '../src/clubs/clubs.js';
+import { recordClubPayment, recordClubRefund } from '../src/clubs/payments.js';
 import { CLUB_STAGES, mapClub, mapOrder } from '../src/crm/crm.js';
 import { applySetup, HubSpotError, hubspotAdapter, hubspotClient, planSetup, portalIdOf } from '../src/crm/hubspot.js';
 import { enqueueClubCrmSync, processCrm, resyncAll, retryCrmJob, type CrmDeps } from '../src/crm/sync.js';
@@ -77,6 +77,17 @@ describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
     expect(hs.companies.size).toBe(1);
     // Nothing new: updates only, no new links.
     expect(writes().filter((c) => c.method === 'PUT')).toEqual([]);
+
+    // SCRUM-101: returned, then A$16 paid back: money is owing again, so the deal leaves Closed won until it is settled.
+    await returnBatch({ db: t.db, now: t.clock.now }, { reference: batch.reference, returnedOn: '2026-11-04' });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.paid.label);
+    await recordClubRefund(t.db, { batchReference: batch.reference, method: 'cash', amountCents: 1600, refundedOn: '2026-11-04', reference: null, by: 'a', now: t.clock.now });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.invoiced.label);
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'cash', amountCents: 1600, paidOn: '2026-11-04', reference: null, by: 'a', now: t.clock.now });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.paid.label);
   });
 
   it('prices a cancelled batch at nothing and keeps a second batch separate', async () => {

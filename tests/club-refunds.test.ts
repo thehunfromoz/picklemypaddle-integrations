@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBatch, createClub, findBatch, invoiceBatch, listBatches, listClubs, returnBatch } from '../src/clubs/clubs.js';
+import { hasOverdueInvoice } from '../src/clubs/pickups.js';
 import { invoiceBalance, recordClubPayment, recordClubRefund, refundsOfInvoice } from '../src/clubs/payments.js';
 import { clubPageForToken } from '../src/clubs/link.js';
 import { listBatchesForOrders } from '../src/admin/data.js';
@@ -136,6 +137,39 @@ describe('decisions 1 to 3: a card refund in Stripe reopens the balance', () => 
     expect(alerts[1]!.text).toContain('The invoice now has A$35 owing');
   });
 
+  it('a refund that fails and is made again is counted once; a lower refunded total is only reported (review of #53)', async () => {
+    const { batch, invoiceId, number, invoiceToken } = await invoiced(2);
+    const pi = await payByCard(number, invoiceToken);
+    stripe.refund(pi, 5000);
+    await pollEvents(t.payments!);
+    stripe.refund(pi, -5000); // the refund failed: Stripe's refunded total goes back to 0
+    await pollEvents(t.payments!);
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((r) => r.amountCents)).toEqual([5000]);
+    stripe.refund(pi, 5000); // made again
+    await pollEvents(t.payments!);
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((r) => r.amountCents)).toEqual([5000]);
+    expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 5000 });
+    stripe.refund(pi, 1000); // and a further A$10
+    await pollEvents(t.payments!);
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((r) => r.amountCents)).toEqual([5000, 1000]);
+    expect(await status(batch.reference)).toBe('invoiced');
+    const alerts = (await sendAll([ALERTS])).filter((m) => m.subject.includes('Club refund'));
+    expect(alerts.map((m) => m.subject.replace(/: .*/, ''))).toEqual(['[TEST] Club refund recorded', '[TEST] Club refund to check', '[TEST] Club refund recorded']);
+    expect(alerts[1]!.text).toContain('less than the A$50 recorded here');
+  });
+
+  it('a charge refunded in Stripe before its payment was applied is counted when it is applied (review of #53)', async () => {
+    const { batch, invoiceId, number, invoiceToken } = await invoiced(2);
+    await api('pay', { token: invoiceToken, number });
+    const sessionId = [...stripe.sessions.keys()].at(-1)!;
+    stripe.pay(sessionId);
+    const pi = stripe.sessions.get(sessionId)!.payment_intent!;
+    stripe.refund(pi, 10800);
+    await pollEvents(t.payments!); // sees the payment, then the refund (applied in order)
+    expect(await refundsOfInvoice(t.db, invoiceId)).toMatchObject([{ method: 'card', amountCents: 10800 }]);
+    expect(await findBatch(t.db, batch.reference)).toMatchObject({ status: 'invoiced', invoice: { balanceCents: 10800 } });
+  });
+
   it('a refund of a card payment that was never applied (flagged) leaves the invoice alone', async () => {
     const { batch, invoiceId, number, invoiceToken } = await invoiced(2);
     await api('pay', { token: invoiceToken, number });
@@ -182,6 +216,41 @@ describe('a Returned batch stays Returned when a refund leaves money owing', () 
     // Settled again: a Returned batch takes no more payments.
     await expect(recordClubPayment(t.db, { batchReference: batch.reference, method: 'cash', amountCents: 100, paidOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now }))
       .rejects.toMatchObject({ code: 'not_owing' });
+  });
+});
+
+describe('after a refund (review of #53)', () => {
+  it('a batch paid after it came back (before SCRUM-102: Paid with a return date) becomes Returned and owing, and takes a PayID payment', async () => {
+    const { batch, invoiceId } = await invoiced(2);
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 10800, paidOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now });
+    await t.db.query(`UPDATE batches SET returned_on = '2026-11-03' WHERE id = $1`, [batch.id]); // as the old flow left it
+    await recordClubRefund(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 2000, refundedOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now });
+    expect(await findBatch(t.db, batch.reference)).toMatchObject({ status: 'returned', returnedOn: '2026-11-03', invoice: { balanceCents: 2000 } });
+    expect((await listBatches(t.db, { open: true })).map((b) => b.reference)).toEqual([batch.reference]);
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 2000, paidOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now });
+    expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 0 });
+  });
+
+  it('the unpaid-invoice warning on accepting a pickup (agreement 7.5) counts money owing after a refund', async () => {
+    const { clubId, batch } = await invoiced(2);
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 10800, paidOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now });
+    await returnBatch({ db: t.db, now: t.clock.now }, { reference: batch.reference, returnedOn: '2026-11-04' });
+    expect(await hasOverdueInvoice(t.db, clubId, '2026-11-20')).toBe(false);
+    await recordClubRefund(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 2000, refundedOn: '2026-11-04', reference: null, by: 'attila@test', now: t.clock.now });
+    expect(await hasOverdueInvoice(t.db, clubId, '2026-11-20')).toBe(true);
+    expect(await hasOverdueInvoice(t.db, clubId, '2026-11-05')).toBe(false); // not yet 5 business days after the invoice
+  });
+
+  it('paid again after a refund: the invoice tells the latest payment, and the club’s invoice page lists what was paid back', async () => {
+    const { batch, number, invoiceToken } = await invoiced(2);
+    const pi = await payByCard(number, invoiceToken);
+    stripe.refund(pi, 10800);
+    await pollEvents(t.payments!);
+    const view = (await (await api('invoice', { token: invoiceToken, number })).json()) as { refunds: unknown[] };
+    expect(view.refunds).toEqual([{ method: 'card', amountCents: 10800, refundedOn: '2026-11-04' }]);
+    t.clock.now = new Date('2026-11-20T01:00:00Z');
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'payid', amountCents: 10800, paidOn: '2026-11-20', reference: null, by: 'attila@test', now: t.clock.now });
+    expect((await documentByNumber(t.db, number))!.paid).toEqual({ on: '2026-11-20', method: 'PayID and card' });
   });
 });
 

@@ -485,6 +485,8 @@ interface DocumentRow {
   paid_on: string | null;
   paid_method: string | null;
   reopened: boolean | null;
+  repaid_on: string | null;
+  repaid_method: string | null;
 }
 
 /**
@@ -494,12 +496,20 @@ interface DocumentRow {
 const view = (r: DocumentRow): DocumentView => ({
   snapshot: JSON.parse(r.snapshot) as DocumentSnapshot,
   sha256: r.snapshot_sha256,
-  paid: r.paid_on && r.paid_method && !r.reopened ? { on: r.paid_on, method: r.paid_method } : null,
+  paid: r.paid_on && r.paid_method && !r.reopened ? { on: r.repaid_on ?? r.paid_on, method: r.repaid_method ?? r.paid_method } : null,
 });
 
 /** A club invoice with money owing again after its paid state was set. */
 const REOPENED = `(d.kind = 'invoice' AND d.batch_id IS NOT NULL AND ${CLUB_BALANCE_SQL('d')} > 0) AS reopened`;
-const COLUMNS = `d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method, ${REOPENED}`;
+/**
+ * A club invoice settled again after a refund: the paid line tells the latest payment day and every
+ * method used, rather than the first paid state frozen on the document (which stays as history).
+ */
+const REPAID = `CASE WHEN d.kind = 'invoice' AND EXISTS (SELECT 1 FROM club_refunds r WHERE r.document_id = d.id) THEN
+      (SELECT max(p.paid_on)::text FROM club_payments p WHERE p.document_id = d.id) END AS repaid_on,
+    CASE WHEN d.kind = 'invoice' AND EXISTS (SELECT 1 FROM club_refunds r WHERE r.document_id = d.id) THEN
+      (SELECT string_agg(m, ' and ' ORDER BY m) FROM (SELECT DISTINCT CASE p.method WHEN 'payid' THEN 'PayID' ELSE p.method END AS m FROM club_payments p WHERE p.document_id = d.id) x) END AS repaid_method`;
+const COLUMNS = `d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method, ${REOPENED}, ${REPAID}`;
 const SELECT = `SELECT ${COLUMNS} FROM documents d`;
 
 export async function documentByNumber(q: Queryable, number: string): Promise<DocumentView | null> {

@@ -26,7 +26,7 @@ import type { Db } from '../db/db.js';
 import { clubDocumentForToken } from '../documents/documents.js';
 import { applySession, PaymentError, type PaymentDeps } from '../payments/payments.js';
 import { StripeError } from '../payments/stripe.js';
-import { invoiceBalance, invoiceForToken, paymentsOfInvoice, startClubPayment, METHOD_LABELS } from './payments.js';
+import { invoiceBalance, invoiceForToken, paymentsOfInvoice, refundsOfInvoice, startClubPayment, METHOD_LABELS } from './payments.js';
 import { checkFormToken, checkLimit, clientIp, hashKey, issueFormToken, recordEvent, type AbuseKeys, type Limit, type TrustedProxies } from '../orders/abuse.js';
 import { agreementForToken } from './agreements.js';
 import { createLead, MAX_LEAD_MESSAGE, validateLead, type LeadForm } from './leads.js';
@@ -108,7 +108,9 @@ export function clubRoutes(deps: ClubRouteDeps) {
     if (!inv) return c.json(doc); // a credit note: nothing to pay
     const balance = await invoiceBalance(deps.db, inv.id);
     const payments = (await paymentsOfInvoice(deps.db, inv.id)).map((p) => ({ method: METHOD_LABELS[p.method], amountCents: p.amountCents, paidOn: p.paidOn }));
-    return c.json({ ...doc, balanceCents: balance.balanceCents, payments, canPayByCard: !!deps.payments && balance.balanceCents > 0 });
+    // SCRUM-101: money paid back, so the club sees why a paid invoice is owing again.
+    const refunds = (await refundsOfInvoice(deps.db, inv.id)).map((r) => ({ method: METHOD_LABELS[r.method], amountCents: r.amountCents, refundedOn: r.refundedOn }));
+    return c.json({ ...doc, balanceCents: balance.balanceCents, payments, refunds, canPayByCard: !!deps.payments && balance.balanceCents > 0 });
   });
 
   // SCRUM-94: the printable page of the agreement a club was emailed. A wrong, revoked or old link gets the same answer.

@@ -125,6 +125,16 @@ async function reopen(q: Queryable, documentId: string, batchId: string, now: Da
     await enqueueClubCrmSync(q, rows[0].club_id, now);
     return 'invoiced';
   }
+  // A batch paid after it came back (the flow before SCRUM-102 kept its return date and is Paid): it is
+  // back with the club, so it is Returned like any other, which every list and form handles.
+  const { rows: legacy } = await q.query<{ club_id: string }>(
+    `UPDATE batches SET status = 'returned', status_changed_at = $2, updated_at = $2 WHERE id = $1 AND status = 'paid' AND returned_on IS NOT NULL RETURNING club_id`,
+    [batchId, now],
+  );
+  if (legacy[0]) {
+    await enqueueClubCrmSync(q, legacy[0].club_id, now);
+    return 'returned';
+  }
   const { rows: b } = await q.query<{ status: string; club_id: string }>('SELECT status, club_id FROM batches WHERE id = $1', [batchId]);
   if (b[0]?.status === 'returned') {
     await enqueueClubCrmSync(q, b[0].club_id, now);
@@ -151,6 +161,11 @@ async function settle(q: Queryable, documentId: string, batchId: string, now: Da
     [batchId, now],
   );
   if (rows[0]) await enqueueClubCrmSync(q, rows[0].club_id, now);
+  else {
+    // SCRUM-101: a Returned batch settled again after a refund stays Returned; HubSpot's deal goes back to paid.
+    const { rows: back } = await q.query<{ club_id: string }>(`SELECT club_id FROM batches WHERE id = $1 AND status = 'returned'`, [batchId]);
+    if (back[0]) await enqueueClubCrmSync(q, back[0].club_id, now);
+  }
   return true;
 }
 
@@ -252,31 +267,41 @@ export async function recordClubRefund(
 }
 
 /**
- * A card refund made in Stripe on an applied club card payment (from recordRefund, inside its
- * transaction, with the payment row locked so each newly refunded amount is recorded once whichever
- * of the webhook, poller or return brings it). Reopens the balance and tells Attila what was done.
+ * A card refund made in Stripe on an applied club card payment: from recordRefund (charge.refunded),
+ * or from applyClubSession when the charge was already refunded before the payment was applied. What
+ * is new is Stripe's refunded total less the card refunds already recorded for this payment, so each
+ * amount is recorded once whichever of the webhook, poller or return brings it, and a refund that
+ * fails and is made again isn't counted twice. The batch is locked like a payment's. Reopens the
+ * balance and tells Attila what was done; a refunded total lower than recorded is only reported.
  */
 export async function recordCardRefund(
   q: Queryable,
-  args: { paymentId: string; documentId: string; paymentIntentId: string | null; addedCents: number; totalRefundedCents: number; full: boolean; now: Date },
+  args: { paymentId: string; documentId: string; paymentIntentId: string | null; totalRefundedCents: number; full: boolean; now: Date },
 ): Promise<void> {
-  const { rows } = await q.query<{ batch_id: string }>(`SELECT batch_id FROM documents WHERE id = $1 AND kind = 'invoice'`, [args.documentId]);
+  const { rows } = await q.query<{ batch_id: string }>(
+    `SELECT b.id AS batch_id FROM documents d JOIN batches b ON b.id = d.batch_id WHERE d.id = $1 AND d.kind = 'invoice' FOR UPDATE OF b`,
+    [args.documentId],
+  );
   const batchId = rows[0]?.batch_id;
   if (!batchId) return;
-  if (args.addedCents > 0) {
+  const { rows: ledger } = await q.query<{ n: number }>(`SELECT COALESCE(sum(amount_cents), 0)::int AS n FROM club_refunds WHERE payment_id = $1`, [args.paymentId]);
+  const recorded = Number(ledger[0]?.n ?? 0);
+  const added = args.totalRefundedCents - recorded;
+  if (added === 0) return; // already recorded (a refund that failed and was made again, or seen twice)
+  if (added > 0) {
     await q.query(
       `INSERT INTO club_refunds (document_id, method, amount_cents, refunded_on, reference, payment_id, recorded_at, recorded_by) VALUES ($1, 'card', $2, $3::date, $4, $5, $6, 'stripe')`,
-      [args.documentId, args.addedCents, sydneyDate(args.now), args.paymentIntentId, args.paymentId, args.now],
+      [args.documentId, added, sydneyDate(args.now), args.paymentIntentId, args.paymentId, args.now],
     );
   }
-  const moved = args.addedCents > 0 ? await reopen(q, args.documentId, batchId, args.now) : null;
+  const moved = added > 0 ? await reopen(q, args.documentId, batchId, args.now) : null;
   const { balanceCents } = await invoiceBalance(q, args.documentId);
-  const what = args.addedCents > 0
-    ? `${dollars(args.addedCents)} was refunded${args.full ? ' (the payment is now refunded in full)' : ''}. ${refundOutcome(balanceCents, moved)}`
-    // Stripe's refunded total went down (a refund failed or was reversed): nothing is changed here.
-    : `Stripe now shows ${dollars(args.totalRefundedCents)} refunded in total, less than before. Nothing was changed here: check the balance by hand.`;
-  await enqueueBatchEmail(q, batchId, 'alert_payment', args.now, { problem: what, refund: true });
-  log('club_card_refund_recorded', { added: args.addedCents, reopened: moved });
+  const what = added > 0
+    ? `${dollars(added)} was refunded${args.full ? ' (the payment is now refunded in full)' : ''}. ${refundOutcome(balanceCents, moved)}`
+    // Stripe's refunded total is below what was recorded (a refund failed or was reversed): nothing is changed here.
+    : `Stripe now shows ${dollars(args.totalRefundedCents)} refunded on this payment, less than the ${dollars(recorded)} recorded here (a refund failed or was reversed). Nothing was changed: check the balance by hand, and if the club has paid it, record it as a payment.`;
+  await enqueueBatchEmail(q, batchId, 'alert_payment', args.now, { problem: what, refund: true, ...(added < 0 ? { refundCheck: true } : {}) });
+  log('club_card_refund_recorded', { added, reopened: moved });
 }
 
 // ── Card, through Stripe Checkout ─────────────────────────────────────────────
@@ -399,6 +424,12 @@ export async function applyClubSession(deps: PaymentDeps, session: CheckoutSessi
       [documentId, amount, sydneyDate(paidAt), pi.id, inserted[0]!.id, now],
     );
     await settle(q, documentId, b!.batch_id, now);
+    // Refunded in Stripe before this payment was applied (the refund event found no payment then).
+    if ((charge?.amount_refunded ?? 0) > 0) {
+      await recordCardRefund(q, {
+        paymentId: inserted[0]!.id, documentId, paymentIntentId: pi.id, totalRefundedCents: charge!.amount_refunded, full: charge!.amount_refunded >= amount, now,
+      });
+    }
     log('club_payment_applied', { batch: b!.reference, source });
     return 'paid';
   });

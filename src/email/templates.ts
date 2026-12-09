@@ -74,6 +74,8 @@ export interface TemplateContext {
   problem?: string;
   /** Payment alert for a club batch: the card payment was refunded in Stripe (not "wasn't applied"). */
   refund?: boolean;
+  /** SCRUM-101: Stripe's refunded total went down; nothing was changed, for Attila to check. */
+  refundCheck?: boolean;
   /** Submitted (SCRUM-63): the code on the order and what it gives, confirmed at Accept. */
   discountOffer?: DiscountBenefit & { code: string };
   /** Accepted: the GST included, and whether GST applies (from the terms frozen at Accept). */
@@ -353,9 +355,9 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
         // SCRUM-101: an applied club card payment was refunded in Stripe; the balance is reopened and this says what was done.
         return {
           customer: false,
-          subject: `Club refund recorded: ${ref}`,
+          subject: ctx.refundCheck ? `Club refund to check: ${ref}` : `Club refund recorded: ${ref}`,
           blocks: [
-            { p: `A card payment for club batch ${ref} (${ctx.club.name}) was refunded in Stripe. ${need(ctx, 'problem', name)}` },
+            { p: `A card payment for club batch ${ref} (${ctx.club.name}) ${ctx.refundCheck ? 'changed' : 'was refunded'} in Stripe. ${need(ctx, 'problem', name)}` },
             ctx.adminUrl ? { button: { label: 'Open the batch in admin', url: ctx.adminUrl } } : { p: 'Open the batch in admin.' },
           ],
         };
