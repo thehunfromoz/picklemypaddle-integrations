@@ -20,10 +20,11 @@ export const BATCH_UNDER: Record<BatchStatus, OrderStatus> = {
 
 /**
  * The order status a batch counts under. A batch paid after it came back (the flow before SCRUM-102,
- * which kept its return date and stays Paid) is finished, so it counts under Completed.
+ * which kept its return date and stays Paid) is finished, so it counts under Completed. SCRUM-101: a
+ * returned batch with money owing again after a refund counts with the invoiced ones until it is settled.
  */
-export const batchUnder = (b: { status: BatchStatus; returnedOn: string | null }): OrderStatus =>
-  b.status === 'paid' && b.returnedOn !== null ? 'completed' : BATCH_UNDER[b.status];
+export const batchUnder = (b: { status: BatchStatus; returnedOn: string | null; owing?: boolean }): OrderStatus =>
+  b.status === 'returned' && b.owing ? BATCH_UNDER.invoiced : b.status === 'paid' && b.returnedOn !== null ? 'completed' : BATCH_UNDER[b.status];
 
 export interface ListedBatch {
   reference: string;
@@ -38,6 +39,8 @@ export interface ListedBatch {
   awaitingReturn: boolean;
   /** Invoiced, past its due date, with something still owing. */
   invoiceOverdue: boolean;
+  /** SCRUM-101: returned, with money owing again after a refund. */
+  owing?: boolean;
 }
 
 export type ListRow =

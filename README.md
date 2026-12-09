@@ -488,6 +488,15 @@ members' details, so only the club's name and billing details are held here.
   after it's paid, is recorded with a problem, not applied, and shown on the batch for a refund in
   Stripe. Once payments reach the total, the invoice shows "paid" (e.g. "by PayID and card") and the
   batch is Paid.
+- **Refunds (SCRUM-101, decided 9 Dec 2026):** money paid back reopens the balance (owing = the
+  total less payments plus refunds; one SQL rule in `src/clubs/balance.ts`). A card refund made in
+  the Stripe dashboard arrives as `charge.refunded` and is recorded once per newly refunded amount
+  (partial refunds add up); PayID or cash paid back is recorded by hand on the batch page, up to
+  what was received and not already paid back. No credit note: the invoice is unchanged, but once
+  money is owing again it is shown unpaid (its paid date stays as history). A Paid batch goes back
+  to Invoiced; a Returned batch stays Returned, shows "Returned: A$x owing", stays on the open lists
+  and can be paid again. Attila's alert ("Club refund recorded") says what was done. Refunds are
+  never edited or deleted (a trigger). A goodwill refund is also written off (SCRUM-116).
 - **Overdue:** an invoiced batch past its due date with something owing is flagged in the admin
   (batch list and page). Nothing chases the club automatically.
 - The HubSpot company and deal come next. Clubs never get discount codes.

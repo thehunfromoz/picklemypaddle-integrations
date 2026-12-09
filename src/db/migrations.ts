@@ -876,6 +876,35 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE batches ADD CONSTRAINT batches_expected_posted CHECK (status <> 'expected' OR (method = 'post' AND posted_on IS NOT NULL));
     `,
   },
+  {
+    version: 30,
+    name: 'club refunds',
+    sql: `
+      -- SCRUM-101 (decided 9 Dec 2026): money paid back to a club against an invoice. A card refund
+      -- made in Stripe is recorded from charge.refunded (payment_id, one row per newly refunded amount);
+      -- PayID or cash paid back is recorded by hand. A refund reopens the balance; it never changes the
+      -- invoice. Rows are never edited or deleted.
+      CREATE TABLE club_refunds (
+        id           bigserial PRIMARY KEY,
+        document_id  bigint NOT NULL REFERENCES documents (id),
+        method       text NOT NULL CHECK (method IN ('payid', 'cash', 'card')),
+        amount_cents integer NOT NULL CHECK (amount_cents > 0),
+        refunded_on  date NOT NULL,
+        reference    text CHECK (reference IS NULL OR char_length(reference) BETWEEN 1 AND 100),
+        payment_id   bigint REFERENCES payments (id),
+        recorded_at  timestamptz NOT NULL,
+        recorded_by  text NOT NULL,
+        CHECK ((method = 'card') = (payment_id IS NOT NULL))
+      );
+      CREATE INDEX club_refunds_document_idx ON club_refunds (document_id);
+      CREATE FUNCTION club_refunds_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'club refunds are never edited or deleted: record a new entry instead';
+      END
+      $$;
+      CREATE TRIGGER club_refunds_frozen BEFORE UPDATE OR DELETE ON club_refunds FOR EACH ROW EXECUTE FUNCTION club_refunds_frozen();
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

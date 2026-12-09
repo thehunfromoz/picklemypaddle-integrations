@@ -25,6 +25,7 @@ import { CLUB_REPLY_TO } from '../email/sender.js';
 import { sydneyDate } from '../orders/dates.js';
 import { CLUB_LINK_OWNS_BATCH } from '../clubs/model.js';
 import { clubInvoiceAmounts, clubTreatment, GST_PERCENT, gstIncluded, termsOn, type TaxTreatment } from '../pricing/terms.js';
+import { CLUB_BALANCE_SQL } from '../clubs/balance.js';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'credit_note';
 export type DocumentHeading = 'Invoice' | 'Tax invoice' | 'Credit note' | 'Adjustment note';
@@ -483,24 +484,32 @@ interface DocumentRow {
   snapshot_sha256: string;
   paid_on: string | null;
   paid_method: string | null;
+  reopened: boolean | null;
 }
 
+/**
+ * A document as shown. SCRUM-101: a club invoice's paid state is set once and kept as history, but
+ * once a refund leaves money owing again it is shown unpaid (no "Paid" mark, the payment notes back).
+ */
 const view = (r: DocumentRow): DocumentView => ({
   snapshot: JSON.parse(r.snapshot) as DocumentSnapshot,
   sha256: r.snapshot_sha256,
-  paid: r.paid_on && r.paid_method ? { on: r.paid_on, method: r.paid_method } : null,
+  paid: r.paid_on && r.paid_method && !r.reopened ? { on: r.paid_on, method: r.paid_method } : null,
 });
 
-const SELECT = `SELECT id, snapshot, snapshot_sha256, paid_on::text AS paid_on, paid_method FROM documents`;
+/** A club invoice with money owing again after its paid state was set. */
+const REOPENED = `(d.kind = 'invoice' AND d.batch_id IS NOT NULL AND ${CLUB_BALANCE_SQL('d')} > 0) AS reopened`;
+const COLUMNS = `d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method, ${REOPENED}`;
+const SELECT = `SELECT ${COLUMNS} FROM documents d`;
 
 export async function documentByNumber(q: Queryable, number: string): Promise<DocumentView | null> {
-  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE number = $1`, [number]);
+  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE d.number = $1`, [number]);
   return rows[0] ? view(rows[0]) : null;
 }
 
 /** A document of this order (the status page's links), or null. */
 export async function orderDocument(q: Queryable, orderId: string, number: string): Promise<DocumentView | null> {
-  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE order_id = $1 AND number = $2`, [orderId, number]);
+  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE d.order_id = $1 AND d.number = $2`, [orderId, number]);
   return rows[0] ? view(rows[0]) : null;
 }
 
@@ -572,7 +581,7 @@ export async function clubDocumentForToken(q: Queryable, token: unknown, number:
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   if (typeof number !== 'string' || !/^PMP-(INV|CN)-\d{4,}$/.test(number)) return null;
   const { rows } = await q.query<DocumentRow>(
-    `SELECT d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method
+    `SELECT ${COLUMNS}
        FROM documents d JOIN batches b ON b.id = d.batch_id
       WHERE d.number = $3
         AND (EXISTS (SELECT 1 FROM document_tokens t WHERE t.document_id = d.id AND t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2)

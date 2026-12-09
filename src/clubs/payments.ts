@@ -6,6 +6,10 @@
  *    still owing, the same way as orders (SCRUM-82). The payment is recognised from the Checkout
  *    return, the events poller or (production) the webhook, all through applyClubSession, which is
  *    idempotent on the session id.
+ *  - Refunds (SCRUM-101, decided 9 Dec 2026): money paid back reopens the balance. A card refund made
+ *    in Stripe arrives as charge.refunded (recordCardRefund, once per newly refunded amount); PayID or
+ *    cash paid back is recorded by hand (recordClubRefund). A Paid batch goes back to Invoiced; a
+ *    Returned one stays Returned, with the amount owing shown. The invoice itself never changes.
  *  - No part payments (decided 6 Nov 2026: they would only add admin). A payment must be the full
  *    amount owing; the invoice then gets its paid state (once, as the documents trigger allows) and
  *    the batch moves to Paid. Any other amount is refused (by hand) or recorded with a problem (by card).
@@ -20,6 +24,7 @@ import { CLUB_LINK_DAYS } from '../documents/documents.js';
 import { enqueueBatchEmail } from '../email/outbox.js';
 import { ClubError } from './clubs.js';
 import { CLUB_LINK_OWNS_BATCH } from './model.js';
+import { CLUB_SETTLED_SQL } from './balance.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 /** Why a card payment for a club invoice wasn't applied, in words (admin page and Attila's alert). */
@@ -59,18 +64,73 @@ export async function paymentsOfInvoice(q: Queryable, documentId: string): Promi
   }));
 }
 
-/** What is still owing on a club invoice. */
-export async function invoiceBalance(q: Queryable, documentId: string): Promise<{ totalCents: number; paidCents: number; balanceCents: number }> {
-  const { rows } = await q.query<{ total: number; paid: number }>(
-    `SELECT d.total_cents AS total, COALESCE((SELECT sum(amount_cents) FROM club_payments p WHERE p.document_id = d.id), 0)::int AS paid
-       FROM documents d WHERE d.id = $1`,
+export interface ClubRefund {
+  id: string;
+  method: ClubPaymentMethod;
+  amountCents: number;
+  refundedOn: string;
+  reference: string | null;
+  recordedBy: string;
+  recordedAt: Date;
+}
+
+/** Money paid back against a club invoice, oldest first (SCRUM-101). */
+export async function refundsOfInvoice(q: Queryable, documentId: string): Promise<ClubRefund[]> {
+  const { rows } = await q.query<{ id: string; method: ClubPaymentMethod; amount_cents: number; refunded_on: string; reference: string | null; recorded_by: string; recorded_at: Date }>(
+    `SELECT id, method, amount_cents, refunded_on::text AS refunded_on, reference, recorded_by, recorded_at FROM club_refunds WHERE document_id = $1 ORDER BY refunded_on, id`,
+    [documentId],
+  );
+  return rows.map((r) => ({
+    id: String(r.id), method: r.method, amountCents: Number(r.amount_cents), refundedOn: r.refunded_on, reference: r.reference, recordedBy: r.recorded_by, recordedAt: new Date(r.recorded_at),
+  }));
+}
+
+/**
+ * What is still owing on a club invoice: the total less what the club has settled (payments less
+ * refunds; see balance.ts). Negative when the club has paid too much and is owed money back.
+ */
+export async function invoiceBalance(q: Queryable, documentId: string): Promise<{ totalCents: number; settledCents: number; balanceCents: number }> {
+  const { rows } = await q.query<{ total: number; settled: number }>(
+    `SELECT d.total_cents AS total, ${CLUB_SETTLED_SQL('d')} AS settled FROM documents d WHERE d.id = $1`,
     [documentId],
   );
   const r = rows[0];
   if (!r) throw new ClubError('no_invoice', 'No such invoice.');
   const totalCents = Number(r.total);
-  const paidCents = Number(r.paid);
-  return { totalCents, paidCents, balanceCents: totalCents - paidCents };
+  const settledCents = Number(r.settled);
+  return { totalCents, settledCents, balanceCents: totalCents - settledCents };
+}
+
+/** Money received and not paid back: the most a new refund can be. */
+async function netReceived(q: Queryable, documentId: string): Promise<number> {
+  const { rows } = await q.query<{ n: number }>(
+    `SELECT ((SELECT COALESCE(sum(amount_cents), 0) FROM club_payments WHERE document_id = $1) - (SELECT COALESCE(sum(amount_cents), 0) FROM club_refunds WHERE document_id = $1))::int AS n`,
+    [documentId],
+  );
+  return Number(rows[0]?.n ?? 0);
+}
+
+/**
+ * SCRUM-101: after a refund, a batch with money owing again that was Paid (not back yet) goes back
+ * to Invoiced. A Returned batch stays Returned: its paddles really are back with the club.
+ */
+async function reopen(q: Queryable, documentId: string, batchId: string, now: Date): Promise<'invoiced' | 'returned' | null> {
+  const { balanceCents } = await invoiceBalance(q, documentId);
+  if (balanceCents <= 0) return null;
+  const { rows } = await q.query<{ club_id: string }>(
+    `UPDATE batches SET status = 'invoiced', status_changed_at = $2, updated_at = $2 WHERE id = $1 AND status = 'paid' AND returned_on IS NULL RETURNING club_id`,
+    [batchId, now],
+  );
+  if (rows[0]) {
+    await enqueueClubCrmSync(q, rows[0].club_id, now);
+    return 'invoiced';
+  }
+  const { rows: b } = await q.query<{ status: string; club_id: string }>('SELECT status, club_id FROM batches WHERE id = $1', [batchId]);
+  if (b[0]?.status === 'returned') {
+    await enqueueClubCrmSync(q, b[0].club_id, now);
+    return 'returned';
+  }
+  return null;
 }
 
 /** How the paid state reads on the invoice: "PayID", "card", or e.g. "PayID and card". */
@@ -123,9 +183,11 @@ export async function recordClubPayment(
     );
     const b = rows[0];
     if (!b) throw new ClubError('no_batch', 'No such batch.');
-    if (!b.document_id || b.status !== 'invoiced') throw new ClubError('not_owing', 'Only an invoiced batch that isn’t paid yet can take a payment.');
+    // SCRUM-101: a returned batch can owe money again after a refund.
+    if (!b.document_id || (b.status !== 'invoiced' && b.status !== 'returned')) throw new ClubError('not_owing', 'Only an invoiced batch that isn’t paid yet can take a payment.');
     if (args.paidOn < b.collected_on) throw new ClubError('bad_date', 'The date received can’t be before the batch was collected.');
     const { balanceCents } = await invoiceBalance(q, b.document_id);
+    if (balanceCents <= 0) throw new ClubError('not_owing', 'Nothing is owing on this invoice.');
     if (args.amountCents !== balanceCents) throw new ClubError('not_full', `Payment is in full for each invoice, so the amount must be ${dollars(balanceCents)}. Part payments aren’t accepted.`);
     await q.query(
       `INSERT INTO club_payments (document_id, method, amount_cents, paid_on, reference, recorded_at, recorded_by) VALUES ($1, $2, $3, $4::date, $5, $6, $7)`,
@@ -135,6 +197,86 @@ export async function recordClubPayment(
     log('club_payment_recorded', { batch: args.batchReference, method: args.method, paidInFull });
     return { paidInFull, balanceCents: balanceCents - args.amountCents };
   });
+}
+
+// ── Refunds (SCRUM-101) ───────────────────────────────────────────────────────
+
+/** What a refund did, in words for Attila's alert and the admin page. */
+function refundOutcome(balanceCents: number, moved: 'invoiced' | 'returned' | null): string {
+  if (balanceCents <= 0) return balanceCents < 0 ? `The club has still paid ${dollars(-balanceCents)} more than the invoice.` : 'The invoice is still settled in full.';
+  return moved === 'invoiced'
+    ? `The invoice now has ${dollars(balanceCents)} owing, and the batch is back to Invoiced.`
+    : moved === 'returned'
+      ? `The invoice now has ${dollars(balanceCents)} owing. The batch stays Returned.`
+      : `The invoice now has ${dollars(balanceCents)} owing.`;
+}
+
+/**
+ * Records PayID or cash paid back to a club against a batch's invoice (SCRUM-101 decision 4). Up to
+ * what was received and not already paid back. Returns the new balance (negative: still overpaid).
+ */
+export async function recordClubRefund(
+  db: Db,
+  args: { batchReference: string; method: string; amountCents: number; refundedOn: string; reference: string | null; by: string; now: Date },
+): Promise<{ balanceCents: number; outcome: string }> {
+  if (args.method !== 'payid' && args.method !== 'cash') throw new ClubError('bad_method', 'Choose PayID or cash (card refunds are made in the Stripe dashboard and come in by themselves).');
+  if (!Number.isInteger(args.amountCents) || args.amountCents < 1) throw new ClubError('bad_amount', 'Give the amount paid back, like 20 or 20.50.');
+  const parsed = new Date(`${args.refundedOn}T00:00:00Z`);
+  if (!ISO_DATE_RE.test(args.refundedOn) || Number.isNaN(parsed.getTime()) || !parsed.toISOString().startsWith(args.refundedOn)) throw new ClubError('bad_date', 'Give the date it was paid back.');
+  if (args.refundedOn > sydneyDate(args.now)) throw new ClubError('future_date', 'The date paid back can’t be in the future.');
+  const reference = (args.reference ?? '').trim();
+  if (reference.length > MAX_PAYMENT_REFERENCE) throw new ClubError('bad_reference', `The reference can be up to ${MAX_PAYMENT_REFERENCE} characters.`);
+  return db.tx(async (q) => {
+    const { rows } = await q.query<{ batch_id: string; document_id: string | null; issued_on: string | null }>(
+      `SELECT b.id AS batch_id, d.id AS document_id, d.issued_on::text AS issued_on
+         FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
+        WHERE b.reference = $1 FOR UPDATE OF b`,
+      [args.batchReference],
+    );
+    const b = rows[0];
+    if (!b) throw new ClubError('no_batch', 'No such batch.');
+    if (!b.document_id || !b.issued_on) throw new ClubError('no_invoice', 'This batch has no invoice, so nothing was paid to give back.');
+    if (args.refundedOn < b.issued_on) throw new ClubError('bad_date', 'The date paid back can’t be before the invoice was issued.');
+    const received = await netReceived(q, b.document_id);
+    if (received <= 0) throw new ClubError('nothing_paid', 'Nothing has been received on this invoice (or it has all been paid back already).');
+    if (args.amountCents > received) throw new ClubError('too_much', `At most ${dollars(received)} can be paid back: that is what was received and not already paid back.`);
+    await q.query(
+      `INSERT INTO club_refunds (document_id, method, amount_cents, refunded_on, reference, recorded_at, recorded_by) VALUES ($1, $2, $3, $4::date, $5, $6, $7)`,
+      [b.document_id, args.method, args.amountCents, args.refundedOn, reference || null, args.now, args.by],
+    );
+    const moved = await reopen(q, b.document_id, b.batch_id, args.now);
+    const { balanceCents } = await invoiceBalance(q, b.document_id);
+    log('club_refund_recorded', { batch: args.batchReference, method: args.method, reopened: moved });
+    return { balanceCents, outcome: refundOutcome(balanceCents, moved) };
+  });
+}
+
+/**
+ * A card refund made in Stripe on an applied club card payment (from recordRefund, inside its
+ * transaction, with the payment row locked so each newly refunded amount is recorded once whichever
+ * of the webhook, poller or return brings it). Reopens the balance and tells Attila what was done.
+ */
+export async function recordCardRefund(
+  q: Queryable,
+  args: { paymentId: string; documentId: string; paymentIntentId: string | null; addedCents: number; totalRefundedCents: number; full: boolean; now: Date },
+): Promise<void> {
+  const { rows } = await q.query<{ batch_id: string }>(`SELECT batch_id FROM documents WHERE id = $1 AND kind = 'invoice'`, [args.documentId]);
+  const batchId = rows[0]?.batch_id;
+  if (!batchId) return;
+  if (args.addedCents > 0) {
+    await q.query(
+      `INSERT INTO club_refunds (document_id, method, amount_cents, refunded_on, reference, payment_id, recorded_at, recorded_by) VALUES ($1, 'card', $2, $3::date, $4, $5, $6, 'stripe')`,
+      [args.documentId, args.addedCents, sydneyDate(args.now), args.paymentIntentId, args.paymentId, args.now],
+    );
+  }
+  const moved = args.addedCents > 0 ? await reopen(q, args.documentId, batchId, args.now) : null;
+  const { balanceCents } = await invoiceBalance(q, args.documentId);
+  const what = args.addedCents > 0
+    ? `${dollars(args.addedCents)} was refunded${args.full ? ' (the payment is now refunded in full)' : ''}. ${refundOutcome(balanceCents, moved)}`
+    // Stripe's refunded total went down (a refund failed or was reversed): nothing is changed here.
+    : `Stripe now shows ${dollars(args.totalRefundedCents)} refunded in total, less than before. Nothing was changed here: check the balance by hand.`;
+  await enqueueBatchEmail(q, batchId, 'alert_payment', args.now, { problem: what, refund: true });
+  log('club_card_refund_recorded', { added: args.addedCents, reopened: moved });
 }
 
 // ── Card, through Stripe Checkout ─────────────────────────────────────────────

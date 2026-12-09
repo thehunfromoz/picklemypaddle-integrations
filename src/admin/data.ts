@@ -13,6 +13,7 @@ import type { BatchStatus } from '../clubs/model.js';
 import { batchUnder, type ListedBatch } from './order-list.js';
 import { promiseOf } from '../orders/queue.js';
 import { REVIEW_REMINDER_DAYS } from '../orders/review-reminder.js';
+import { CLUB_SETTLED_SQL } from '../clubs/balance.js';
 
 /** Statuses that carry a "back in the post by" promise (SCRUM-73). */
 const PROMISED: ReadonlySet<OrderStatus> = new Set(['in_queue', 'regritted']);
@@ -138,7 +139,7 @@ export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | O
   }>(
     `SELECT b.reference, c.name AS club_name, c.is_test, b.status, b.created_at, b.status_changed_at, b.paddle_count,
             b.returned_on::text AS returned_on, d.due_on::text AS due_on, d.total_cents,
-            (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS paid_cents
+            ${CLUB_SETTLED_SQL('d')} AS paid_cents
        FROM batches b JOIN clubs c ON c.id = b.club_id
        LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'`,
   );
@@ -155,6 +156,7 @@ export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | O
       returnedOn: r.returned_on,
       awaitingReturn: r.status === 'paid' && r.returned_on === null,
       invoiceOverdue: r.status === 'invoiced' && !!r.due_on && r.due_on < today && Number(r.total_cents ?? 0) - Number(r.paid_cents ?? 0) > 0,
+      owing: r.status === 'returned' && r.total_cents !== null && Number(r.total_cents) - Number(r.paid_cents ?? 0) > 0,
     }))
     .filter((b) => (filter === 'all' ? true : filter === 'waiting' ? b.status === 'expected' || b.status === 'collected' || b.awaitingReturn : batchUnder(b) === filter));
 }

@@ -64,7 +64,7 @@ import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
 import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
-import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
+import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, recordClubRefund, refundsOfInvoice } from '../clubs/payments.js';
 import {
   batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
   type Club, type ClubInput,
@@ -145,6 +145,7 @@ const DONE: Record<string, string> = {
   batch_noted: 'Notes saved.',
   payment_recorded: 'Payment recorded.',
   payment_paid: 'Payment recorded: the invoice is paid in full and the batch is Paid.',
+  refund_recorded: 'Refund recorded. The balance below now counts it.',
   pickup_accepted: 'Accepted: the club’s contacts are emailed within a minute.',
   pickup_rejected: 'Rejected: the club’s contacts are emailed within a minute.',
   pickup_cancelled: 'Cancelled: the club’s contacts are emailed within a minute.',
@@ -792,7 +793,7 @@ export function createAdminApp(deps: AdminDeps) {
     const batch = await findBatch(deps.db, reference);
     if (!batch) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
     const pays = batch.invoice
-      ? { payments: await paymentsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id) }
+      ? { payments: await paymentsOfInvoice(deps.db, batch.invoice.id), refunds: await refundsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id) }
       : undefined;
     return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays, await returnPostageFacts(deps.db, batch, now())), status);
   };
@@ -913,6 +914,28 @@ export function createAdminApp(deps: AdminDeps) {
         now: now(),
       });
       return c.redirect(`/admin/batches/${reference}?done=${paidInFull ? 'payment_paid' : 'payment_recorded'}`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-101: PayID or cash paid back to the club, recorded by hand.
+  app.post('/admin/batches/:ref/refunds', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    const amount = parseAmount((field(body, 'amount') ?? '').replace(/^A?\$/, '').replace(/,/g, ''));
+    try {
+      await recordClubRefund(deps.db, {
+        batchReference: reference,
+        method: field(body, 'method') ?? '',
+        amountCents: amount ?? NaN,
+        refundedOn: field(body, 'refundedOn') ?? '',
+        reference: field(body, 'reference') ?? null,
+        by: c.get('admin').login,
+        now: now(),
+      });
+      return c.redirect(`/admin/batches/${reference}?done=refund_recorded`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);

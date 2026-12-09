@@ -350,12 +350,12 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       // SCRUM-83: a payment that wasn't applied. Reference, what happened and the admin link only.
       const ref = need(ctx, 'reference', name);
       if (ctx.club && ctx.refund) {
-        // SCRUM-85: an applied club card payment was refunded in Stripe. Nothing else has changed.
+        // SCRUM-101: an applied club card payment was refunded in Stripe; the balance is reopened and this says what was done.
         return {
           customer: false,
-          subject: `Payment to check: ${ref}`,
+          subject: `Club refund recorded: ${ref}`,
           blocks: [
-            { p: `A Stripe card payment for club batch ${ref} (${ctx.club.name}) was changed in Stripe: ${need(ctx, 'problem', name)}. The invoice and batch haven’t been touched, so check the balance by hand.` },
+            { p: `A card payment for club batch ${ref} (${ctx.club.name}) was refunded in Stripe. ${need(ctx, 'problem', name)}` },
             ctx.adminUrl ? { button: { label: 'Open the batch in admin', url: ctx.adminUrl } } : { p: 'Open the batch in admin.' },
           ],
         };

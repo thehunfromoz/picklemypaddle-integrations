@@ -10,7 +10,7 @@ import { BULK_AGREEMENT_STATUSES, MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type Agree
 import { MOVES } from '../clubs/leads.js';
 import { FULFILMENT_LABELS } from '../clubs/service-area.js';
 import { meetingText, STATUS_LABELS } from '../clubs/model.js';
-import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment } from '../clubs/payments.js';
+import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment, type ClubRefund } from '../clubs/payments.js';
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
@@ -29,10 +29,14 @@ const clubBadge = (c: Club) => html`<span class="badge${c.status === 'lead' || c
 const BATCH_BADGE: Record<BatchStatus, string> = { expected: 'due', collected: 'due', returned: '', invoiced: 'due', paid: '', cancelled: '' };
 /** A paid batch that hasn't gone back yet is still the admin's to do (SCRUM-102: the club pays before its batch is returned). */
 const toReturn = (b: Pick<Batch, 'status' | 'returnedOn'>) => b.status === 'paid' && !b.returnedOn;
-const batchBadge = (b: Pick<Batch, 'status' | 'returnedOn'>) =>
+/** SCRUM-101: back with the club, but a refund left money owing again. */
+const owingAgain = (b: Pick<Batch, 'status' | 'invoice'>) => b.status === 'returned' && !!b.invoice && b.invoice.balanceCents > 0;
+const batchBadge = (b: Pick<Batch, 'status' | 'returnedOn' | 'invoice'>) =>
   toReturn(b)
     ? html`<span class="badge due">Paid: to return</span>`
-    : html`<span class="badge${BATCH_BADGE[b.status] ? ` ${BATCH_BADGE[b.status]}` : ''}">${BATCH_STATUS_LABELS[b.status]}</span>`;
+    : owingAgain(b)
+      ? html`<span class="badge due">Returned: ${dollars(b.invoice!.balanceCents)} owing</span>`
+      : html`<span class="badge${BATCH_BADGE[b.status] ? ` ${BATCH_BADGE[b.status]}` : ''}">${BATCH_STATUS_LABELS[b.status]}</span>`;
 const overdueBadge = (b: Batch, today: string) => (isOverdue(b, today) ? html` <span class="badge overdue">Overdue</span>` : '');
 const problemWords = (p: string) => CLUB_PROBLEMS[p] ?? PROBLEM_TEXT[p] ?? p;
 
@@ -428,12 +432,15 @@ function emailsSection(ctx: PageContext, emails: BatchEmail[]): Html | string {
 
 export interface BatchPayments {
   payments: ClubPayment[];
+  /** SCRUM-101: money paid back, by card (from Stripe) or PayID and cash (by hand). */
+  refunds: ClubRefund[];
   flagged: { paymentIntentId: string | null; amountCents: number; problem: string | null; refundedCents: number; livemode: boolean }[];
 }
 
 function paymentsSection(ctx: PageContext, b: Batch, p: BatchPayments, today: string): Html | string {
   if (!b.invoice) return '';
   const owing = b.invoice.balanceCents;
+  const received = p.payments.reduce((n, x) => n + x.amountCents, 0) - p.refunds.reduce((n, x) => n + x.amountCents, 0);
   return html`<h2>Payments</h2>
 ${
   p.payments.length
@@ -442,17 +449,28 @@ ${
       )}</tbody></table>`
     : html`<p class="empty">No payments yet.</p>`
 }
-<p>${owing > 0 ? html`Unpaid: <strong>${dollars(owing)}</strong>${b.invoice.dueOn ? `, due ${documentDate(b.invoice.dueOn)}` : ''}${overdueBadge(b, today)}` : html`<strong>Paid in full.</strong>`}</p>
-${p.flagged.map(
+${
+  p.refunds.length
+    ? html`<h3>Paid back to the club</h3><table class="list" data-testid="refunds"><thead><tr><th scope="col">Paid back</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col" class="num">Amount</th></tr></thead><tbody>${p.refunds.map(
+        (x) => html`<tr><td>${calendarDay(x.refundedOn)}</td><td>${METHOD_LABELS[x.method]}${x.method === 'card' ? ' (refunded in Stripe)' : ''}</td><td>${x.reference ?? '—'}</td><td class="num">${dollars(x.amountCents)}</td></tr>`,
+      )}</tbody></table>`
+    : ''
+}
+<p data-testid="balance">${
+  owing > 0
+    ? html`${p.refunds.length ? 'Owing after a refund' : 'Unpaid'}: <strong>${dollars(owing)}</strong>${b.invoice.dueOn ? `, due ${documentDate(b.invoice.dueOn)}` : ''}${overdueBadge(b, today)}`
+    : owing < 0
+      ? html`<strong>Overpaid: ${dollars(-owing)} to refund to the club.</strong> Refund a card payment in the Stripe dashboard (it comes in by itself), or record PayID or cash paid back below.`
+      : html`<strong>Paid in full.</strong>`
+}</p>
+${p.flagged.filter((f) => f.problem !== null).map(
   (f) =>
-    f.problem === null
-      ? html`<p class="flash error">A card payment of ${dollars(f.amountCents)}${f.paymentIntentId ? ` (Stripe ${f.paymentIntentId})` : ''} was refunded in Stripe (${dollars(f.refundedCents)}), but the invoice still counts it as paid. Check the balance by hand: what a refund does to the invoice isn’t built yet.</p>`
-      : html`<p class="flash error">A card payment of ${dollars(f.amountCents)}${f.paymentIntentId ? ` (Stripe ${f.paymentIntentId})` : ''} wasn’t applied: ${problemWords(f.problem)}.${
+    html`<p class="flash error">A card payment of ${dollars(f.amountCents)}${f.paymentIntentId ? ` (Stripe ${f.paymentIntentId})` : ''} wasn’t applied: ${problemWords(f.problem!)}.${
           f.refundedCents >= f.amountCents ? ' It has been refunded.' : ' Refund it in the Stripe dashboard.'
         }</p>`,
 )}
 ${
-  b.status === 'invoiced' && owing > 0
+  (b.status === 'invoiced' || b.status === 'returned') && owing > 0
     ? html`<details class="action"><summary>Record a PayID or cash payment</summary>
 <form method="post" action="/admin/batches/${b.reference}/payments">
   ${csrfField(ctx)}
@@ -465,6 +483,23 @@ ${
   <label>Reference (optional), e.g. the bank’s transaction ID<input name="reference" maxlength="${MAX_PAYMENT_REFERENCE}" autocomplete="off"></label>
   <p class="small">Payment is in full: the amount must match the invoice. Card payments come in from Stripe by themselves.</p>
   <button type="submit">Record payment</button>
+</form></details>`
+    : ''
+}
+${
+  received > 0
+    ? html`<details class="action"><summary>Record PayID or cash paid back to the club</summary>
+<form method="post" action="/admin/batches/${b.reference}/refunds">
+  ${csrfField(ctx)}
+  <label>Amount paid back (A$)<input name="amount" required inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" value="${owing < 0 ? (Math.min(-owing, received) / 100).toFixed(2) : ''}"></label>
+  <label>Paid back on<input type="date" name="refundedOn" required max="${today}" value="${today}"></label>
+  <fieldset><legend>Method</legend>
+    <label class="check"><input type="radio" name="method" value="payid" checked> PayID or bank transfer</label>
+    <label class="check"><input type="radio" name="method" value="cash"> Cash</label>
+  </fieldset>
+  <label>Reference (optional)<input name="reference" maxlength="${MAX_PAYMENT_REFERENCE}" autocomplete="off"></label>
+  <p class="small">Up to ${dollars(received)}: what was received and not already paid back. A card payment is refunded in the Stripe dashboard instead. A refund reopens the balance: if it is a concession, also write the amount off.</p>
+  <button type="submit">Record refund</button>
 </form></details>`
     : ''
 }`;

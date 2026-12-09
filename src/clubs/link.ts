@@ -16,6 +16,7 @@ import { enqueueClubLinkEmails } from '../email/outbox.js';
 import { hashToken, TOKEN_RE } from '../orders/model.js';
 import { BATCH_STATUS_LABELS, ClubError, expectedBackBy, type BatchMethod, type BatchStatus } from './clubs.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
+import { CLUB_SETTLED_SQL } from './balance.js';
 
 export const LINK_EVENT_KINDS = ['sent', 'replaced', 'requested', 'welcome', 'batch'] as const;
 export type ClubLinkEventKind = (typeof LINK_EVENT_KINDS)[number];
@@ -230,7 +231,7 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
   }>(
     `SELECT b.reference, b.method, b.status, b.collected_on::text AS collected_on, b.paddle_count, b.unchanged_count,
             b.returned_on::text AS returned_on, b.turnaround_days, d.number AS invoice_number, d.total_cents AS invoice_total,
-            (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS invoice_paid
+            ${CLUB_SETTLED_SQL('d')} AS invoice_paid
        FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
       WHERE b.club_id = $1::uuid AND b.status <> 'cancelled'
       ORDER BY b.collected_on DESC, b.created_at DESC LIMIT 200`,
