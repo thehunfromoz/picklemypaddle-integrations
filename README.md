@@ -488,6 +488,31 @@ members' details, so only the club's name and billing details are held here.
   after it's paid, is recorded with a problem, not applied, and shown on the batch for a refund in
   Stripe. Once payments reach the total, the invoice shows "paid" (e.g. "by PayID and card") and the
   batch is Paid.
+- **Refunds (SCRUM-101, decided 9 Dec 2026):** money paid back reopens the balance (owing = the
+  total less payments plus refunds; one SQL rule in `src/clubs/balance.ts`). A card refund made in
+  the Stripe dashboard arrives as `charge.refunded` and is recorded once per newly refunded amount
+  (partial refunds add up); PayID or cash paid back is recorded by hand on the batch page, up to
+  what was received and not already paid back. No credit note: the invoice is unchanged, but once
+  money is owing again it is shown unpaid (its paid date stays as history). A Paid batch goes back
+  to Invoiced; a Returned batch stays Returned, shows "Returned: A$x owing", stays on the open lists
+  and can be paid again. Attila's alert ("Club refund recorded") says what was done. Refunds are
+  never edited or deleted (a trigger). A goodwill refund is also written off (SCRUM-116).
+- **Write-offs (SCRUM-116, decided 8 and 9 Dec 2026):** on a batch's page, **Write off part of the
+  invoice**: an amount per line (any line with a charge, up to what is left of it, before GST once
+  registered) and a reason (required, up to 500 characters). It issues an **adjustment note** (a
+  "Credit note" before GST registration) from the PMP-CN series against the invoice, frozen like any
+  document, whose lines read "Adjustment to: <the invoice line>"; GST is 10% of what is written off,
+  and the last write-off takes exactly the GST left so the notes add up to the invoice. The balance
+  counts the notes; the total can't go below zero (a postage allowance included). The club's billing
+  contact is emailed the note's private link (`club_adjustment`), and the club's invoice page and club
+  page list the notes. **The reason is Attila's only:** it is never on the note, in an email or in
+  anything the club's pages receive. It shows on the batch page, in the club's "Disputed invoices"
+  section and on the invoice's admin page (not printed); the Clubs list marks the club with an
+  asterisk (with words for screen readers). Written off to nothing owing, the batch is Paid and the
+  invoice reads "Settled in full by adjustment note"; already paid, the batch page shows the
+  overpayment to refund. HubSpot's deal amount is what the club is charged. Write-offs are never
+  edited or deleted (a trigger). The note's wording is `[To confirm with the accountant]` before the
+  first real one goes to a club (tracked in SCRUM-116, not in the document).
 - **Overdue:** an invoiced batch past its due date with something owing is flagged in the admin
   (batch list and page). Nothing chases the club automatically.
 - The HubSpot company and deal come next. Clubs never get discount codes.

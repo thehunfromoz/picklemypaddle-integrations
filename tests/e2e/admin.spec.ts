@@ -378,3 +378,50 @@ test('accepts a pickup request from the Pickups page', async ({ page }, testInfo
   await page.goto(`/admin/pickups/${reference}`);
   await expect(page.locator('h1 .badge')).toHaveText('Picked up');
 });
+
+// SCRUM-116 and SCRUM-101: a write-off from the batch page, then a payment, a refund by hand, and the dispute on the club's page.
+test('writes off part of a club invoice, then records a payment and a refund', async ({ page }, testInfo) => {
+  const name = `E2E Dispute ${testInfo.project.name} ${Date.now()}`;
+  await page.goto('/admin/clubs');
+  await summary(page, 'Add a club').click();
+  await page.getByLabel('Club name').fill(name);
+  await page.getByLabel('Billing contact’s name').fill('Jo Treasurer');
+  await page.getByLabel('Billing email (invoices go here)').fill('jo@test.picklemypaddle.com');
+  await page.getByLabel('Billing address').fill('1 Court St\nNewtown NSW 2042');
+  await page.getByRole('button', { name: 'Add club' }).click();
+  await summary(page, 'Record a batch received').click();
+  await page.getByLabel(/Number of paddles/).fill('2');
+  await page.getByRole('button', { name: 'Record batch' }).click();
+  await page.getByRole('button', { name: 'Invoice the club' }).click();
+  await expect(page.locator('h1 .badge')).toHaveText('Invoiced');
+
+  // A$108: write A$20 off the re-grit line, with a reason.
+  await summary(page, 'Write off part of the invoice').click();
+  await page.getByLabel(/Write off from: Paddle re-grit/).fill('20');
+  await page.getByLabel(/^Reason/).fill('Slow turnaround, agreed A$20 off');
+  await page.getByRole('button', { name: 'Write off and issue the note' }).click();
+  await expect(page.getByRole('status')).toHaveText('Written off: the adjustment note is issued and emailed to the club. The balance below counts it.');
+  await expect(page.getByTestId('write-offs')).toContainText('Slow turnaround, agreed A$20 off');
+  await expect(page.getByTestId('balance')).toContainText('Unpaid: A$88');
+  await expect(page.locator('li.pending', { hasText: 'Adjustment note email' })).toBeVisible();
+
+  // The rest by PayID, then A$5 paid back: owing again, back to Invoiced.
+  await summary(page, 'Record a PayID or cash payment').click();
+  await page.getByLabel('Amount received (A$)').fill('88');
+  await page.getByRole('button', { name: 'Record payment' }).click();
+  await expect(page.locator('h1 .badge').first()).toHaveText('Paid: to return');
+  await summary(page, 'Record PayID or cash paid back to the club').click();
+  await page.getByLabel('Amount paid back (A$)').fill('5');
+  await page.getByRole('button', { name: 'Record refund' }).click();
+  await expect(page.getByRole('status')).toHaveText('Refund recorded. The balance below now counts it.');
+  await expect(page.getByTestId('balance')).toContainText('Owing after a refund: A$5');
+  await expect(page.locator('h1 .badge').first()).toHaveText('Invoiced');
+
+  // The Clubs list marks the club; its page lists the disputed invoice with the reason.
+  await page.goto('/admin/clubs');
+  const row = page.locator('tr', { has: page.getByRole('link', { name }) });
+  await expect(row.getByTestId('disputed-mark')).toBeVisible();
+  await row.getByRole('link', { name }).click();
+  await expect(page.getByRole('heading', { name: 'Disputed invoices' })).toBeVisible();
+  await expect(page.getByTestId('disputed-invoice')).toContainText('charged A$88');
+});

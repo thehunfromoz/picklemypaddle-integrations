@@ -16,6 +16,7 @@ import { enqueueClubContactsEmail, enqueueClubEmail } from '../email/outbox.js';
 import { addBusinessDays, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { requireAcceptedAgreement } from './agreements.js';
+import { CLUB_BALANCE_SQL } from './balance.js';
 import { ClubError, createBatch, effectiveFulfilment, MAX_BATCH_PADDLES, type Batch, type Club } from './clubs.js';
 
 /** Agreement 4.1: a pickup is requested at least this many business days ahead. */
@@ -431,8 +432,7 @@ export const UNPAID_PAUSE_BUSINESS_DAYS = 5;
 export async function hasOverdueInvoice(q: Queryable, clubId: string, today: string): Promise<boolean> {
   const { rows } = await q.query<{ issued_on: string }>(
     `SELECT d.issued_on::text AS issued_on FROM batches b JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
-      WHERE b.club_id = $1::uuid AND b.status = 'invoiced'
-        AND d.total_cents > (SELECT COALESCE(sum(p.amount_cents), 0) FROM club_payments p WHERE p.document_id = d.id)`,
+      WHERE b.club_id = $1::uuid AND b.status IN ('invoiced', 'returned', 'paid') AND ${CLUB_BALANCE_SQL('d')} > 0`,
     [clubId],
   );
   return rows.some((r) => addBusinessDays(r.issued_on, UNPAID_PAUSE_BUSINESS_DAYS) < today);

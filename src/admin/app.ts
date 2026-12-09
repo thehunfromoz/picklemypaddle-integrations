@@ -64,7 +64,8 @@ import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
 import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
-import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment } from '../clubs/payments.js';
+import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, recordClubRefund, refundsOfInvoice } from '../clubs/payments.js';
+import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffCapacity, writeOffInvoiceLines, writeOffsOfInvoice } from '../clubs/write-offs.js';
 import {
   batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
   type Club, type ClubInput,
@@ -145,6 +146,8 @@ const DONE: Record<string, string> = {
   batch_noted: 'Notes saved.',
   payment_recorded: 'Payment recorded.',
   payment_paid: 'Payment recorded: the invoice is paid in full and the batch is Paid.',
+  refund_recorded: 'Refund recorded. The balance below now counts it.',
+  written_off: 'Written off: the adjustment note is issued and emailed to the club. The balance below counts it.',
   pickup_accepted: 'Accepted: the club’s contacts are emailed within a minute.',
   pickup_rejected: 'Rejected: the club’s contacts are emailed within a minute.',
   pickup_cancelled: 'Cancelled: the club’s contacts are emailed within a minute.',
@@ -321,7 +324,11 @@ export function createAdminApp(deps: AdminDeps) {
   app.get('/admin/documents/:number', async (c) => {
     const number = c.req.param('number');
     const doc = DOCUMENT_NUMBER_RE.test(number) ? await documentByNumber(deps.db, number) : null;
-    return doc ? c.html(documentPage(ctx(c), doc)) : c.html(notFoundPage(ctx(c), `No document ${number}.`), 404);
+    if (!doc) return c.html(notFoundPage(ctx(c), `No document ${number}.`), 404);
+    // SCRUM-116: a club invoice's page shows what was written off and why (for Attila only; not printed).
+    const { rows } = await deps.db.query<{ id: string }>(`SELECT id FROM documents WHERE number = $1 AND kind = 'invoice' AND batch_id IS NOT NULL`, [number]);
+    const disputed = rows[0] ? (await disputedInvoices(deps.db, { invoiceId: String(rows[0].id) }))[0] ?? null : null;
+    return c.html(documentPage(ctx(c), doc, disputed));
   });
 
   // SCRUM-82 removed "Mark paid (test)": Stripe test cards pay staging orders.
@@ -535,13 +542,14 @@ export function createAdminApp(deps: AdminDeps) {
     notes: field(body, 'notes') ?? null,
   });
   const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: Partial<Club>) =>
-    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id), await pickupsOfClub(deps.db, club.id)), status);
+    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id), await pickupsOfClub(deps.db, club.id), await disputedInvoices(deps.db, { clubId: club.id })), status);
   const seller = deps.seller ?? DEFAULT_SELLER;
 
   const clubsExtras = async (): Promise<ClubsPageExtras> => ({
     standings: await agreementStandings(deps.db),
     live: liveAgreement(deps.isProduction),
     linkRequests: await linkRequestCounts(deps.db, now()),
+    disputed: await disputedClubIds(deps.db),
   });
   // SCRUM-96: pickup requests, and the answers to them.
   app.get('/admin/pickups', async (c) => c.html(pickupsPage(ctx(c), await openPickups(deps.db))));
@@ -792,7 +800,11 @@ export function createAdminApp(deps: AdminDeps) {
     const batch = await findBatch(deps.db, reference);
     if (!batch) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
     const pays = batch.invoice
-      ? { payments: await paymentsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id) }
+      ? {
+          payments: await paymentsOfInvoice(deps.db, batch.invoice.id), refunds: await refundsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id),
+          lines: await invoiceLineStandings(deps.db, batch.invoice.id), writeOffs: await writeOffsOfInvoice(deps.db, batch.invoice.id),
+          capacityCents: await writeOffCapacity(deps.db, batch.invoice.id),
+        }
       : undefined;
     return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays, await returnPostageFacts(deps.db, batch, now())), status);
   };
@@ -913,6 +925,47 @@ export function createAdminApp(deps: AdminDeps) {
         now: now(),
       });
       return c.redirect(`/admin/batches/${reference}?done=${paidInFull ? 'payment_paid' : 'payment_recorded'}`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-116: write off part or all of one or more invoice lines (one reason, one adjustment note).
+  app.post('/admin/batches/:ref/write-off', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    const amounts = new Map<number, number>();
+    for (const [key, value] of Object.entries(body)) {
+      const m = /^line(\d{1,3})$/.exec(key);
+      if (!m || typeof value !== 'string' || !value.trim()) continue;
+      amounts.set(Number(m[1]), parseAmount(value.trim().replace(/^A?\$/, '').replace(/,/g, '')) ?? NaN);
+    }
+    try {
+      await writeOffInvoiceLines(deps.db, { batchReference: reference, amounts, reason: field(body, 'reason') ?? '', by: c.get('admin').login, now: now(), seller: deps.seller ?? DEFAULT_SELLER });
+      return c.redirect(`/admin/batches/${reference}?done=written_off`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-101: PayID or cash paid back to the club, recorded by hand.
+  app.post('/admin/batches/:ref/refunds', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    const body = await c.req.parseBody();
+    const amount = parseAmount((field(body, 'amount') ?? '').replace(/^A?\$/, '').replace(/,/g, ''));
+    try {
+      await recordClubRefund(deps.db, {
+        batchReference: reference,
+        method: field(body, 'method') ?? '',
+        amountCents: amount ?? NaN,
+        refundedOn: field(body, 'refundedOn') ?? '',
+        reference: field(body, 'reference') ?? null,
+        by: c.get('admin').login,
+        now: now(),
+      });
+      return c.redirect(`/admin/batches/${reference}?done=refund_recorded`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);

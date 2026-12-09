@@ -4,8 +4,9 @@
  * recovers when HubSpot loses a record or a sync crashes before saving the IDs.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { cancelBatch, createBatch, createClub, invoiceBatch, updateClub, type ClubInput } from '../src/clubs/clubs.js';
-import { recordClubPayment } from '../src/clubs/payments.js';
+import { cancelBatch, createBatch, createClub, invoiceBatch, returnBatch, updateClub, type ClubInput } from '../src/clubs/clubs.js';
+import { recordClubPayment, recordClubRefund } from '../src/clubs/payments.js';
+import { writeOffInvoiceLines } from '../src/clubs/write-offs.js';
 import { CLUB_STAGES, mapClub, mapOrder } from '../src/crm/crm.js';
 import { applySetup, HubSpotError, hubspotAdapter, hubspotClient, planSetup, portalIdOf } from '../src/crm/hubspot.js';
 import { enqueueClubCrmSync, processCrm, resyncAll, retryCrmJob, type CrmDeps } from '../src/crm/sync.js';
@@ -77,6 +78,17 @@ describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
     expect(hs.companies.size).toBe(1);
     // Nothing new: updates only, no new links.
     expect(writes().filter((c) => c.method === 'PUT')).toEqual([]);
+
+    // SCRUM-101: returned, then A$16 paid back: money is owing again, so the deal leaves Closed won until it is settled.
+    await returnBatch({ db: t.db, now: t.clock.now }, { reference: batch.reference, returnedOn: '2026-11-04' });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.paid.label);
+    await recordClubRefund(t.db, { batchReference: batch.reference, method: 'cash', amountCents: 1600, refundedOn: '2026-11-04', reference: null, by: 'a', now: t.clock.now });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.invoiced.label);
+    await recordClubPayment(t.db, { batchReference: batch.reference, method: 'cash', amountCents: 1600, paidOn: '2026-11-04', reference: null, by: 'a', now: t.clock.now });
+    await processCrm(deps);
+    expect(stageLabel(hs.deals.get(dealId)!.properties.dealstage!)).toBe(CLUB_STAGES.paid.label);
   });
 
   it('prices a cancelled batch at nothing and keeps a second batch separate', async () => {
@@ -234,6 +246,20 @@ describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
     expect(mapClub(club(23), { tax, today: '2026-12-01' }).deals[0]!.amountCents).toBe(136620); // the invoice in the SCRUM-85 tests: 124200 + 12420
     expect(mapClub(club(1), { tax, today: '2026-12-01' }).deals[0]!.amountCents).toBe(5940); // 5400 + 540
     expect(mapClub(club(8), { today: '2026-12-01' }).deals[0]!.amountCents).toBe(43200); // no GST_REGISTERED_FROM
+  });
+
+  it('SCRUM-116: a written-off invoice’s deal is for what the club is charged', async () => {
+    await setup();
+    const club = await createClub(t.db, CLUB, { isProduction: false, now: t.clock.now });
+    const batch = await createBatch(t.db, { clubId: club.id, collectedOn: '2026-11-02', paddleCount: 5, notes: null, now: t.clock.now });
+    await invoiceBatch({ db: t.db, seller, isProduction: false, now: t.clock.now }, { reference: batch.reference, unchangedCount: 0 });
+    await processCrm(deps);
+    expect([...hs.deals.values()].find((d) => d.properties.pmp_reference === batch.reference)!.properties.amount).toBe('270.00');
+    await writeOffInvoiceLines(t.db, { batchReference: batch.reference, amounts: new Map([[0, 5000]]), reason: 'goodwill', by: 'a', now: t.clock.now, seller });
+    await processCrm(deps);
+    const deal = [...hs.deals.values()].find((d) => d.properties.pmp_reference === batch.reference)!;
+    expect(deal.properties.amount).toBe('220.00');
+    expect(stageLabel(deal.properties.dealstage!)).toBe(CLUB_STAGES.invoiced.label);
   });
 
   it('the worker uses the environment’s GST date when it syncs a batch deal', async () => {

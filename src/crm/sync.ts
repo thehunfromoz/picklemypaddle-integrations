@@ -17,6 +17,7 @@ import { sydneyDate } from '../orders/dates.js';
 import type { TaxSettings } from '../pricing/terms.js';
 import { mapClub, mapOrder, type ClubForCrm, type CrmAdapter, type OrderForCrm } from './crm.js';
 import { HubSpotError } from './hubspot.js';
+import { CLUB_BALANCE_SQL } from '../clubs/balance.js';
 
 const MINUTE = 60 * 1000;
 const LEASE_MS = 5 * 60 * 1000;
@@ -193,7 +194,8 @@ async function loadClub(db: Db, clubId: string): Promise<ClubForCrm | null> {
   const club = rows[0];
   if (!club) return null;
   const { rows: batches } = await db.query<ClubForCrm['batches'][number]>(
-    `SELECT b.reference, b.status, b.collected_on::text AS collected_on, b.paddle_count, b.unchanged_count, d.total_cents AS invoice_total, b.crm_deal_id
+    `SELECT b.reference, b.status, b.collected_on::text AS collected_on, b.paddle_count, b.unchanged_count, d.total_cents - (SELECT COALESCE(sum(n.total_cents), 0) FROM documents n WHERE n.refers_to = d.id AND n.kind = 'credit_note')::int AS invoice_total, b.crm_deal_id,
+            (d.id IS NOT NULL AND ${CLUB_BALANCE_SQL('d')} > 0) AS owing
        FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
       WHERE b.club_id = $1 AND b.status <> 'expected' AND b.cancel_reason IS NULL ORDER BY b.created_at`,
     [clubId],

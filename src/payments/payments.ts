@@ -22,7 +22,7 @@ import { enqueueBatchEmail, enqueueOrderEmail } from '../email/outbox.js';
 import type { OrderStatus } from '../orders/model.js';
 import { DEFAULT_SELLER, issueCreditNote, issueReceipt, type Seller } from '../documents/documents.js';
 import type { Charge, CheckoutSession, FormValue, StripeApi, StripeEvent } from './stripe.js';
-import { applyClubSession, CLUB_SESSION_PREFIX } from '../clubs/payments.js';
+import { applyClubSession, CLUB_SESSION_PREFIX, recordCardRefund } from '../clubs/payments.js';
 
 export interface PaymentDeps {
   db: Db;
@@ -237,17 +237,6 @@ export async function applySession(deps: PaymentDeps, session: CheckoutSession, 
 /** Statuses a refund in full moves to Refunded (an order with a receipt: it was paid). */
 const REFUNDABLE: ReadonlySet<OrderStatus> = new Set(['paid', 'in_queue', 'regritted', 'posted_back', 'completed', 'withdrawn']);
 
-/** Queues the alert for a refunded club card payment (see recordRefund). */
-async function enqueueClubRefundAlert(q: Queryable, documentId: string, refundedCents: number, full: boolean, now: Date): Promise<void> {
-  const { rows } = await q.query<{ batch_id: string }>(`SELECT batch_id FROM documents WHERE id = $1 AND kind = 'invoice'`, [documentId]);
-  if (!rows[0]) return;
-  const dollars = `A$${(refundedCents / 100).toFixed(2)}`;
-  await enqueueBatchEmail(q, rows[0].batch_id, 'alert_payment', now, {
-    problem: `${dollars} of a card payment was refunded in Stripe${full ? ' (in full)' : ''}, and the invoice still counts it as paid`,
-    refund: true,
-  });
-}
-
 /**
  * charge.refunded: records the refunded total against the payment. SCRUM-84: the newly refunded
  * part gets a credit note against the receipt (and the "Refund issued" email); refunded in full,
@@ -273,13 +262,15 @@ export async function recordRefund(deps: PaymentDeps, charge: Charge): Promise<b
         `Refund recorded from Stripe: ${dollars(charge.amount_refunded)} refunded in total${full ? ' (in full)' : ''}.`,
       ]);
     }
-    // SCRUM-85: a club's card payment that was applied. There is no receipt to credit, and what a
-    // refund does to the invoice and batch is still to be decided, so Attila is told and the batch
-    // page says so, rather than the refund going unnoticed.
-    if (payment.document_id && !payment.problem) {
-      await enqueueClubRefundAlert(q, payment.document_id, charge.amount_refunded, full, now);
-    }
     const added = charge.amount_refunded - before;
+    // SCRUM-101: a club's card payment that was applied. The refund reopens the invoice's balance (no
+    // credit note: the invoice is unchanged), and Attila is told what was done.
+    if (payment.document_id && !payment.problem) {
+      await recordCardRefund(q, {
+        paymentId: String(payment.id), documentId: String(payment.document_id), paymentIntentId: charge.payment_intent,
+        totalRefundedCents: charge.amount_refunded, full, now,
+      });
+    }
     const note = added > 0 ? await issueCreditNote(q, { paymentId: String(payment.id), cents: added, full, seller: deps.seller ?? DEFAULT_SELLER, now }) : null;
     if (note && full && payment.order_id) {
       const { rows: o } = await q.query<{ reference: string; status: OrderStatus }>('SELECT reference, status FROM orders WHERE id = $1', [payment.order_id]);

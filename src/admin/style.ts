@@ -41,6 +41,8 @@ table.orders .ref { font-weight: 700; }
 nav.pager ul { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: .5rem 0; }
 nav.pager a, nav.pager span { display: inline-block; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .35rem; background: #fff; text-decoration: none; }
 nav.pager span[aria-current] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.disputed-mark { font-weight: 700; color: var(--bad); margin-left: .15rem; }
 .badge { display: inline-block; font-size: .75rem; font-weight: 700; letter-spacing: .02em; padding: .05rem .45rem; border-radius: .3rem; background: #eef1f7; vertical-align: middle; }
 .badge.test { background: var(--test-bg); color: var(--test); }
 .badge.overdue { background: var(--bad-bg); color: var(--bad); }

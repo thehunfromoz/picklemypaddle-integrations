@@ -25,6 +25,7 @@ import { CLUB_REPLY_TO } from '../email/sender.js';
 import { sydneyDate } from '../orders/dates.js';
 import { CLUB_LINK_OWNS_BATCH } from '../clubs/model.js';
 import { clubInvoiceAmounts, clubTreatment, GST_PERCENT, gstIncluded, termsOn, type TaxTreatment } from '../pricing/terms.js';
+import { CLUB_BALANCE_SQL } from '../clubs/balance.js';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'credit_note';
 export type DocumentHeading = 'Invoice' | 'Tax invoice' | 'Credit note' | 'Adjustment note';
@@ -273,6 +274,40 @@ export function creditNoteSnapshot(number: string, issuedOn: string, original: D
   });
 }
 
+/**
+ * SCRUM-116: an adjustment note (a "Credit note" before GST registration) for lines written off a club
+ * invoice. Follows the invoice's GST treatment; once registered, its lines are before GST, like the
+ * invoice's, and the GST written off is its own line. Never carries Attila's reason.
+ */
+export function adjustmentNoteSnapshot(
+  number: string,
+  issuedOn: string,
+  invoice: DocumentSnapshot,
+  lines: DocumentLine[],
+  amounts: { subtotalCents: number; gstCents: number },
+  seller: Seller,
+): DocumentSnapshot {
+  if (!lines.length || amounts.subtotalCents <= 0 || !Number.isInteger(amounts.subtotalCents) || !Number.isInteger(amounts.gstCents) || amounts.gstCents < 0) {
+    throw new DocumentError('bad_amount', 'An adjustment note is for a positive amount.');
+  }
+  const exclusive = invoice.treatment === 'gst_exclusive';
+  return finish({
+    number,
+    kind: 'credit_note',
+    issuedOn,
+    treatment: invoice.treatment,
+    test: invoice.test,
+    seller: { ...seller, email: invoice.seller.email },
+    buyer: invoice.buyer,
+    reference: invoice.reference,
+    refersTo: { number: invoice.number, issuedOn: invoice.issuedOn },
+    lines,
+    ...(exclusive ? { subtotalCents: amounts.subtotalCents } : {}),
+    totalCents: amounts.subtotalCents + (exclusive ? amounts.gstCents : 0),
+    notes: [`This reduces the amount of invoice ${invoice.number}.`],
+  });
+}
+
 type Draft = Omit<DocumentSnapshot, 'v' | 'heading' | 'seller' | 'gstCents' | 'gstLine'> & { seller: Seller };
 
 function finish(d: Draft): DocumentSnapshot {
@@ -447,6 +482,11 @@ export function addDays(iso: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
+/** SCRUM-116: issues a club adjustment note (made by the caller) against an invoice of a batch. */
+export async function issueDocument(q: Queryable, snap: DocumentSnapshot, row: { batchId: string; refersTo: string; now: Date }): Promise<string> {
+  return insert(q, snap, { orderId: null, batchId: row.batchId, paymentId: null, refersTo: row.refersTo, now: row.now, paid: null });
+}
+
 /**
  * Issues a credit note for `cents` refunded against a payment's receipt, and queues the "Refund
  * issued" email. Returns null when the payment has no receipt (a flagged payment that was never
@@ -483,24 +523,42 @@ interface DocumentRow {
   snapshot_sha256: string;
   paid_on: string | null;
   paid_method: string | null;
+  reopened: boolean | null;
+  repaid_on: string | null;
+  repaid_method: string | null;
 }
 
+/**
+ * A document as shown. SCRUM-101: a club invoice's paid state is set once and kept as history, but
+ * once a refund leaves money owing again it is shown unpaid (no "Paid" mark, the payment notes back).
+ */
 const view = (r: DocumentRow): DocumentView => ({
   snapshot: JSON.parse(r.snapshot) as DocumentSnapshot,
   sha256: r.snapshot_sha256,
-  paid: r.paid_on && r.paid_method ? { on: r.paid_on, method: r.paid_method } : null,
+  paid: r.paid_on && r.paid_method && !r.reopened ? { on: r.repaid_on ?? r.paid_on, method: r.repaid_method ?? r.paid_method } : null,
 });
 
-const SELECT = `SELECT id, snapshot, snapshot_sha256, paid_on::text AS paid_on, paid_method FROM documents`;
+/** A club invoice with money owing again after its paid state was set. */
+const REOPENED = `(d.kind = 'invoice' AND d.batch_id IS NOT NULL AND ${CLUB_BALANCE_SQL('d')} > 0) AS reopened`;
+/**
+ * A club invoice settled again after a refund: the paid line tells the latest payment day and every
+ * method used, rather than the first paid state frozen on the document (which stays as history).
+ */
+const REPAID = `CASE WHEN d.kind = 'invoice' AND EXISTS (SELECT 1 FROM club_refunds r WHERE r.document_id = d.id) THEN
+      (SELECT max(p.paid_on)::text FROM club_payments p WHERE p.document_id = d.id) END AS repaid_on,
+    CASE WHEN d.kind = 'invoice' AND EXISTS (SELECT 1 FROM club_refunds r WHERE r.document_id = d.id) THEN
+      (SELECT string_agg(m, ' and ' ORDER BY m) FROM (SELECT DISTINCT CASE p.method WHEN 'payid' THEN 'PayID' ELSE p.method END AS m FROM club_payments p WHERE p.document_id = d.id) x) END AS repaid_method`;
+const COLUMNS = `d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method, ${REOPENED}, ${REPAID}`;
+const SELECT = `SELECT ${COLUMNS} FROM documents d`;
 
 export async function documentByNumber(q: Queryable, number: string): Promise<DocumentView | null> {
-  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE number = $1`, [number]);
+  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE d.number = $1`, [number]);
   return rows[0] ? view(rows[0]) : null;
 }
 
 /** A document of this order (the status page's links), or null. */
 export async function orderDocument(q: Queryable, orderId: string, number: string): Promise<DocumentView | null> {
-  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE order_id = $1 AND number = $2`, [orderId, number]);
+  const { rows } = await q.query<DocumentRow>(`${SELECT} WHERE d.order_id = $1 AND d.number = $2`, [orderId, number]);
   return rows[0] ? view(rows[0]) : null;
 }
 
@@ -543,6 +601,8 @@ export function documentDate(iso: string): string {
 export function paidLine(v: DocumentView): string | null {
   if (!v.paid) return null;
   if (v.snapshot.kind === 'credit_note') return `Refunded to the card on ${documentDate(v.paid.on)}.`;
+  // SCRUM-116: written off in part or in full by an adjustment note.
+  if (v.paid.method.includes('adjustment note')) return `Settled in full by ${v.paid.method} on ${documentDate(v.paid.on)}.`;
   return `Paid in full by ${v.paid.method} on ${documentDate(v.paid.on)}.`;
 }
 
@@ -572,7 +632,7 @@ export async function clubDocumentForToken(q: Queryable, token: unknown, number:
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   if (typeof number !== 'string' || !/^PMP-(INV|CN)-\d{4,}$/.test(number)) return null;
   const { rows } = await q.query<DocumentRow>(
-    `SELECT d.id, d.snapshot, d.snapshot_sha256, d.paid_on::text AS paid_on, d.paid_method
+    `SELECT ${COLUMNS}
        FROM documents d JOIN batches b ON b.id = d.batch_id
       WHERE d.number = $3
         AND (EXISTS (SELECT 1 FROM document_tokens t WHERE t.document_id = d.id AND t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2)

@@ -237,7 +237,7 @@ export interface ClubForCrm {
   meeting_minutes: number | null;
   fulfilment_default: Fulfilment | null;
   fulfilment_override: Fulfilment | null;
-  batches: { reference: string; status: MirroredBatchStatus; collected_on: string; paddle_count: number; unchanged_count: number; invoice_total: number | null; crm_deal_id: string | null }[];
+  batches: { reference: string; status: MirroredBatchStatus; collected_on: string; paddle_count: number; unchanged_count: number; invoice_total: number | null; crm_deal_id: string | null; owing?: boolean | null }[];
 }
 
 function estimateCents(b: ClubForCrm['batches'][number], opts: ClubMapOptions): number {
@@ -280,7 +280,8 @@ export function mapClub(c: ClubForCrm, opts: ClubMapOptions = {}): { company: Cr
       collectedOn: b.collected_on,
       isTest: c.is_test,
       // A club pays before its batch goes back (SCRUM-102), so a returned, invoiced batch is a paid deal: it must not leave Closed won.
-      status: b.status === 'returned' && b.invoice_total !== null ? 'paid' : b.status,
+      // SCRUM-101: unless a refund left money owing again, when it is an invoiced deal until it is settled.
+      status: b.status === 'returned' && b.invoice_total !== null ? (b.owing ? 'invoiced' : 'paid') : b.status,
     })),
   };
 }

@@ -30,6 +30,7 @@ export const TEMPLATES = [
   'payment_received',
   'refund_issued',
   'club_invoice',
+  'club_adjustment',
   'club_returned',
   'club_lead_ack',
   'alert_club_lead',
@@ -74,6 +75,8 @@ export interface TemplateContext {
   problem?: string;
   /** Payment alert for a club batch: the card payment was refunded in Stripe (not "wasn't applied"). */
   refund?: boolean;
+  /** SCRUM-101: Stripe's refunded total went down; nothing was changed, for Attila to check. */
+  refundCheck?: boolean;
   /** Submitted (SCRUM-63): the code on the order and what it gives, confirmed at Accept. */
   discountOffer?: DiscountBenefit & { code: string };
   /** Accepted: the GST included, and whether GST applies (from the terms frozen at Accept). */
@@ -164,6 +167,8 @@ export interface TemplateContext {
     /** Whether the invoice's page takes card payments (SCRUM-85, second part). */
     payByCard: boolean;
   };
+  /** SCRUM-116: an adjustment note (in `invoice`) against this invoice, and what is owing on it now (negative: overpaid). */
+  adjustment?: { invoiceNumber: string; balanceCents: number };
 }
 
 export interface RenderedEmail {
@@ -350,12 +355,12 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       // SCRUM-83: a payment that wasn't applied. Reference, what happened and the admin link only.
       const ref = need(ctx, 'reference', name);
       if (ctx.club && ctx.refund) {
-        // SCRUM-85: an applied club card payment was refunded in Stripe. Nothing else has changed.
+        // SCRUM-101: an applied club card payment was refunded in Stripe; the balance is reopened and this says what was done.
         return {
           customer: false,
-          subject: `Payment to check: ${ref}`,
+          subject: ctx.refundCheck ? `Club refund to check: ${ref}` : `Club refund recorded: ${ref}`,
           blocks: [
-            { p: `A Stripe card payment for club batch ${ref} (${ctx.club.name}) was changed in Stripe: ${need(ctx, 'problem', name)}. The invoice and batch haven’t been touched, so check the balance by hand.` },
+            { p: `A card payment for club batch ${ref} (${ctx.club.name}) ${ctx.refundCheck ? 'changed' : 'was refunded'} in Stripe. ${need(ctx, 'problem', name)}` },
             ctx.adminUrl ? { button: { label: 'Open the batch in admin', url: ctx.adminUrl } } : { p: 'Open the batch in admin.' },
           ],
         };
@@ -462,6 +467,36 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
           ] },
           { p: 'Payment is in full for each invoice.' },
           { small: 'The invoice link is private to your club: anyone who has it can see and pay this invoice, so please don’t forward it outside your committee.' },
+          { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
+        ],
+      };
+    }
+
+    case 'club_adjustment': {
+      // SCRUM-116: part of a club invoice written off. The note in brief and its private page. Attila's
+      // reason is never part of this email (it isn't in the context at all).
+      const batch = need(ctx, 'reference', name);
+      const club = need(ctx, 'club', name);
+      const note = need(ctx, 'invoice', name);
+      const adj = need(ctx, 'adjustment', name);
+      const kind = note.treatment === 'not_registered' ? 'Credit note' : 'Adjustment note';
+      const amounts: [string, string][] = note.treatment === 'gst_exclusive' && note.subtotalCents !== undefined
+        ? [['Subtotal (excluding GST)', money(note.subtotalCents)], ['GST (10%)', money(note.gstCents)], ['Total credit', money(note.totalCents)]]
+        : [['Total credit', money(note.totalCents)]];
+      const owing: [string, string] = adj.balanceCents > 0
+        ? ['Now owing on the invoice', money(adj.balanceCents)]
+        : adj.balanceCents < 0 ? ['Paid over the invoice', `${money(-adj.balanceCents)}, which we’ll refund`] : ['Now owing on the invoice', 'Nothing'];
+      return {
+        customer: true,
+        subject: `${kind} ${note.number} for ${club.name}: invoice ${adj.invoiceNumber} reduced by ${money(note.totalCents)}`,
+        blocks: [
+          { p: `Hi ${need(ctx, 'firstName', name)},` },
+          { p: `We’ve reduced invoice ${adj.invoiceNumber} for your batch ${batch} by ${money(note.totalCents)}. Here’s the ${kind.toLowerCase()} for it.` },
+          { kv: [[kind, note.number], ['For invoice', adj.invoiceNumber], ['Batch', batch], ...amounts, owing] },
+          ...(note.treatment === 'not_registered' ? [{ small: 'No GST was charged on the invoice.' } as Block] : []),
+          { button: { label: `View or print the ${kind.toLowerCase()}`, url: note.url } },
+          ...(adj.balanceCents > 0 ? [{ p: `The rest of the invoice is still due before your paddles are returned. You can pay it the usual way, as the invoice says.` } as Block] : []),
+          { small: 'The link is private to your club, so please don’t forward it outside your committee.' },
           { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
         ],
       };
@@ -915,6 +950,25 @@ export function sampleContext(name: TemplateName, test: boolean): TemplateContex
             payId: 'payments@picklemypaddle.com',
             payByCard: false,
           },
+        }
+      : {}),
+    ...(name === 'club_adjustment'
+      ? {
+          reference: 'PMPB-4K7QX',
+          firstName: 'Jo',
+          club: { name: 'Inner West Pickleball Club' },
+          invoice: {
+            number: 'PMP-CN-0007',
+            url: `${site}/club/invoice?n=PMP-CN-0007#${'T'.repeat(43)}`,
+            paddles: 0,
+            gstCents: 0,
+            totalCents: 2000,
+            postageAllowanceCents: 0,
+            treatment: 'not_registered' as const,
+            payId: '',
+            payByCard: false,
+          },
+          adjustment: { invoiceNumber: 'PMP-INV-0042', balanceCents: 122200 },
         }
       : {}),
     ...(name === 'club_returned'

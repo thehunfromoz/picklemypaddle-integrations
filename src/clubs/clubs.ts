@@ -26,6 +26,7 @@ import { isValidAbn } from '../pricing/terms.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 import { type BatchStatus, type ClubStatus } from './model.js';
+import { CLUB_SETTLED_SQL, OPEN_BATCH_SQL } from './balance.js';
 export { BATCH_STATUSES, CLUB_STATUSES, type BatchStatus, type ClubStatus } from './model.js';
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
   expected: 'Expected',
@@ -322,7 +323,7 @@ export async function findClub(db: Queryable, id: string): Promise<Club | null> 
 
 export async function listClubs(db: Queryable): Promise<(Club & { openBatches: number })[]> {
   const { rows } = await db.query<ClubRow & { open_batches: number }>(
-    `SELECT ${CLUB_COLUMNS_C}, (SELECT count(*)::int FROM batches b WHERE b.club_id = c.id AND (b.status IN ('expected', 'collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL))) AS open_batches
+    `SELECT ${CLUB_COLUMNS_C}, (SELECT count(*)::int FROM batches b WHERE b.club_id = c.id AND ${OPEN_BATCH_SQL('b')}) AS open_batches
        FROM clubs c ORDER BY (c.status = 'inactive'), lower(c.name)`,
   );
   return rows.map((r) => ({ ...toClub(r), openBatches: Number(r.open_batches) }));
@@ -341,7 +342,7 @@ const BATCH_SELECT = `
          b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days, b.return_label, b.return_postage_reason,
          b.posted_on::text AS posted_on, b.cancel_reason,
          d.id AS invoice_id, d.number AS invoice_number, d.total_cents AS invoice_total, d.due_on::text AS invoice_due,
-         (SELECT COALESCE(sum(p.amount_cents), 0)::int FROM club_payments p WHERE p.document_id = d.id) AS invoice_paid
+         ${CLUB_SETTLED_SQL('d')} AS invoice_paid
     FROM batches b JOIN clubs c ON c.id = b.club_id
     LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'`;
 
@@ -407,7 +408,7 @@ export async function listBatches(db: Queryable, filter: { clubId?: string; open
   const { rows } = await db.query<BatchRow>(
     `${BATCH_SELECT}
       WHERE ($1::uuid IS NULL OR b.club_id = $1::uuid)
-        AND (NOT $2::boolean OR (b.status IN ('expected', 'collected', 'invoiced') OR (b.status = 'paid' AND b.returned_on IS NULL)))
+        AND (NOT $2::boolean OR ${OPEN_BATCH_SQL('b')})
       ORDER BY b.collected_on DESC, b.created_at DESC LIMIT 500`,
     [filter.clubId ?? null, filter.open ?? false],
   );
