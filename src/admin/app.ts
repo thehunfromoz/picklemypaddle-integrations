@@ -65,7 +65,7 @@ import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptan
 import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, recordClubRefund, refundsOfInvoice } from '../clubs/payments.js';
-import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffInvoiceLines, writeOffsOfInvoice } from '../clubs/write-offs.js';
+import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffCapacity, writeOffInvoiceLines, writeOffsOfInvoice } from '../clubs/write-offs.js';
 import {
   batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
   type Club, type ClubInput,
@@ -803,6 +803,7 @@ export function createAdminApp(deps: AdminDeps) {
       ? {
           payments: await paymentsOfInvoice(deps.db, batch.invoice.id), refunds: await refundsOfInvoice(deps.db, batch.invoice.id), flagged: await flaggedCardPayments(deps.db, batch.invoice.id),
           lines: await invoiceLineStandings(deps.db, batch.invoice.id), writeOffs: await writeOffsOfInvoice(deps.db, batch.invoice.id),
+          capacityCents: await writeOffCapacity(deps.db, batch.invoice.id),
         }
       : undefined;
     return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays, await returnPostageFacts(deps.db, batch, now())), status);

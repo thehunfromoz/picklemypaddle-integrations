@@ -63,6 +63,19 @@ export async function invoiceLineStandings(q: Queryable, invoiceId: string): Pro
     .filter((l) => l.amountCents > 0);
 }
 
+/** What an invoice can still be written off by in all: its amount before GST (its total before registration) less the notes so far. */
+export async function writeOffCapacity(q: Queryable, invoiceId: string): Promise<number> {
+  const { rows } = await q.query<{ snapshot: string; prior: number }>(
+    `SELECT d.snapshot, (SELECT COALESCE(sum(n.total_cents - n.gst_cents), 0)::int FROM documents n WHERE n.refers_to = d.id AND n.kind = 'credit_note') AS prior
+       FROM documents d WHERE d.id = $1 AND d.kind = 'invoice'`,
+    [invoiceId],
+  );
+  if (!rows[0]) return 0;
+  const inv = JSON.parse(rows[0].snapshot) as DocumentSnapshot;
+  const sub = inv.treatment === 'gst_exclusive' ? inv.subtotalCents ?? inv.totalCents - inv.gstCents : inv.totalCents;
+  return Math.max(0, sub - Number(rows[0].prior));
+}
+
 /** Every write-off on an invoice, oldest first. */
 export async function writeOffsOfInvoice(q: Queryable, invoiceId: string): Promise<WriteOff[]> {
   const { rows } = await q.query<{ line_index: number; line_description: string; line_amount_cents: number; amount_cents: number; reason: string; number: string; issued_on: string; recorded_by: string }>(
@@ -171,8 +184,13 @@ export async function writeOffInvoiceLines(
       if (priorSub + sub > invoiceSub) {
         throw new ClubError('below_zero', `That would take the invoice below zero: at most ${dollars(invoiceSub - priorSub)} more can be written off in all${exclusive ? ' (before GST)' : ''}.`);
       }
-      // GST at 10% of what is written off; the last write-off takes exactly what GST is left, so the notes never differ from the invoice by a rounding cent.
-      const gst = !exclusive ? 0 : priorSub + sub === invoiceSub ? invoice.gstCents - priorGst : Math.round((sub * GST_PERCENT) / 100);
+      // GST at 10%, rounded on the running total written off (not note by note, which can drift above the
+      // invoice's GST); the last write-off takes exactly what GST is left, so the notes add up to the invoice.
+      const gst = !exclusive
+        ? 0
+        : priorSub + sub === invoiceSub
+          ? invoice.gstCents - priorGst
+          : Math.min(Math.max(Math.round(((priorSub + sub) * GST_PERCENT) / 100) - priorGst, 0), invoice.gstCents - priorGst);
       const issuedOn = sydneyDate(args.now);
       const number = await nextNumber(q, 'CN');
       const lines = wanted

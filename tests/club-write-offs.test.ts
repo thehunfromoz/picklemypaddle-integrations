@@ -154,6 +154,9 @@ describe('AC1: what can be written off', () => {
     await expect(writeOff(batch.reference, [[0, 32400]])).rejects.toMatchObject({ code: 'below_zero', message: expect.stringContaining('at most A$309') });
     await writeOff(batch.reference, [[0, 30900]]);
     expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 0 });
+    // The line still has A$15 "left", but the invoice can't go lower: the form is gone.
+    const admin = await makeAdmin(t);
+    expect(await (await admin.get(`/admin/batches/${batch.reference}`)).text()).not.toContain('Write off part of the invoice');
   });
 
   it('a batch with no invoice yet can’t be written off', async () => {
@@ -178,6 +181,18 @@ describe('AC3: GST once registered', () => {
     const email = (await sendAll([BILLING])).find((m) => m.subject.includes(second.noteNumber))!;
     expect(email.subject).toContain('Adjustment note');
     expect(email.text).toContain('GST (10%): A$4.39');
+  });
+});
+
+describe('AC3: GST rounding over several notes (review of #54)', () => {
+  it('rounds on the running total, so many small write-offs never take more GST than the invoice and the last one still goes through', async () => {
+    const { batch, invoiceId, seller } = await invoiced({ paddles: 1, seller: registered }); // 5400 + 540
+    const notes = [];
+    for (const cents of [2695, 2695, 5, 5]) notes.push((await documentByNumber(t.db, (await writeOff(batch.reference, [[0, cents]], { seller })).noteNumber))!.snapshot);
+    expect(notes.map((n) => n.gstCents)).toEqual([270, 269, 1, 0]); // 269.5 → 270; 539 → 539 (269 more); 539.5 → 540 (1 more); the rest: 0
+    expect(notes.reduce((n, x) => n + x.gstCents, 0)).toBe(540);
+    expect(notes.reduce((n, x) => n + x.totalCents, 0)).toBe(5940);
+    expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 0 });
   });
 });
 

@@ -444,6 +444,8 @@ export interface BatchPayments {
   /** SCRUM-116: the invoice's lines with a charge, what is left of each, and the write-offs so far. */
   lines: InvoiceLineStanding[];
   writeOffs: WriteOff[];
+  /** What the invoice can still be written off by in all (before GST once registered). */
+  capacityCents: number;
   flagged: { paymentIntentId: string | null; amountCents: number; problem: string | null; refundedCents: number; livemode: boolean }[];
 }
 
@@ -536,7 +538,9 @@ ${writeOffRows(d.writeOffs)}
 
 function writeOffSection(ctx: PageContext, b: Batch, p: BatchPayments): Html | string {
   if (!b.invoice) return '';
-  const open = p.lines.filter((l) => l.remainingCents > 0);
+  // What the invoice can still take in all (before GST once registered): a line's "Left" can be more (a postage allowance).
+  const capacity = p.capacityCents;
+  const open = capacity > 0 ? p.lines.filter((l) => l.remainingCents > 0) : [];
   return html`<h2 id="write-off">Write-offs</h2>
 ${p.writeOffs.length ? writeOffRows(p.writeOffs) : html`<p class="empty">Nothing written off.</p>`}
 ${
@@ -545,7 +549,7 @@ ${
 <form method="post" action="/admin/batches/${b.reference}/write-off">
   ${csrfField(ctx)}
   <table class="list"><thead><tr><th scope="col">Line</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Left</th><th scope="col">Write off (A$)</th></tr></thead><tbody>${open.map(
-    (l) => html`<tr><td>${l.description}</td><td class="num">${dollars(l.amountCents)}</td><td class="num">${dollars(l.remainingCents)}</td><td><input name="line${l.index}" inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" aria-label="Write off from: ${l.description}" data-testid="write-off-line"></td></tr>`,
+    (l) => html`<tr><td>${l.description}</td><td class="num">${dollars(l.amountCents)}</td><td class="num">${dollars(Math.min(l.remainingCents, capacity))}</td><td><input name="line${l.index}" inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" aria-label="Write off from: ${l.description}" data-testid="write-off-line"></td></tr>`,
   )}</tbody></table>
   <label>Reason (required, up to ${MAX_WRITE_OFF_REASON} characters, kept for you only: the club never sees it)<textarea name="reason" required maxlength="${MAX_WRITE_OFF_REASON}" rows="3"></textarea></label>
   <p class="small">Amounts are as on the invoice (before GST once registered). This issues an adjustment note against ${b.invoice.number} and emails it to the club’s billing contact; the note says “Adjustment to:” and the line, never your reason. A write-off can’t be undone: a mistake needs a new entry. If the club has already paid, refund the difference afterwards.</p>
