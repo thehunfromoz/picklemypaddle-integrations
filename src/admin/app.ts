@@ -24,6 +24,7 @@
  *   GET  /admin/batches?all=1                 open (or all) batches
  *   GET  /admin/batches/:ref · POST …/return · POST …/cancel · POST …/notes   one batch: return and invoice, cancel, notes
  *   GET  /admin/photos/:id                   a paddle photo (authorised, never cached)
+ *   GET  /admin/docs · /admin/docs/:guide · /admin/docs/:guide/:page · /admin/docs/:guide/images/:file   the Documentation guides (SCRUM-121)
  *   GET  /admin/admin.css
  */
 import type { TaxSettings } from '../pricing/terms.js';
@@ -47,6 +48,8 @@ import { DEFAULT_SELLER, documentByNumber, documentsOf, listDocuments, type Sell
 import { DOCUMENT_NUMBER_RE } from '../orders/status.js';
 import { documentListPage, documentPage, documentsSection } from './document-pages.js';
 import { html } from './html.js';
+import type { DocsSource } from '../docs/source.js';
+import { docsIndexPage, docsNotFoundPage, docsPage } from './docs-pages.js';
 import { CODE_STATES, codePrefixes, createCodes, DiscountCodeError, findCode, listCodes, setCodeActive, setCodeNote, usesOf, type CodeState } from '../orders/discounts.js';
 import type { DiscountKind } from '../orders/rules.js';
 import { parseTurnaround, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
@@ -96,6 +99,8 @@ export interface AdminDeps {
   seller?: Seller;
   /** SCRUM-85: CLUB_PAYMENT_TERMS_DAYS, days a club has to pay an invoice. Unused while payment is due before return; review after going to production. */
   clubPaymentTermsDays?: number;
+  /** SCRUM-121: the rendered documentation guides (src/docs). Null or unset when they weren't built into this copy. */
+  docs?: DocsSource | null;
 }
 
 type Env = { Variables: { admin: AdminIdentity } };
@@ -212,6 +217,26 @@ export function createAdminApp(deps: AdminDeps) {
   app.get('/admin/admin.js', (c) => {
     c.header('Content-Type', 'text/javascript; charset=utf-8');
     return c.body(ADMIN_JS);
+  });
+
+  // ── Documentation (SCRUM-121) ─────────────────────────────────────────────
+  // The admin reads every guide, customer ones included. Lookups are by name in memory (src/docs/source.ts).
+  app.get('/admin/docs', (c) => c.html(docsIndexPage(ctx(c), deps.docs ? deps.docs.guides() : null)));
+  app.get('/admin/docs/:guide', (c) => {
+    const guide = deps.docs?.guide(c.req.param('guide'));
+    const fragment = guide && deps.docs?.page(guide.id, 'index');
+    return guide && fragment ? c.html(docsPage(ctx(c), guide, 'index', fragment)) : c.html(docsNotFoundPage(ctx(c)), 404);
+  });
+  app.get('/admin/docs/:guide/images/:file', (c) => {
+    const image = deps.docs?.image(c.req.param('guide'), c.req.param('file'));
+    if (!image) return c.html(docsNotFoundPage(ctx(c)), 404);
+    c.header('Content-Type', image.type);
+    return c.body(new Uint8Array(image.bytes));
+  });
+  app.get('/admin/docs/:guide/:page', (c) => {
+    const guide = deps.docs?.guide(c.req.param('guide'));
+    const fragment = guide && deps.docs?.page(guide.id, c.req.param('page'));
+    return guide && fragment ? c.html(docsPage(ctx(c), guide, c.req.param('page'), fragment)) : c.html(docsNotFoundPage(ctx(c)), 404);
   });
 
   app.get('/admin', (c) => c.redirect('/admin/orders', 302));

@@ -32,3 +32,7 @@ bash ci/container-test.sh     # the image under QEMU -cpu Penryn with a real Pos
 - **Turnaround:** `TURNAROUND_BUSINESS_DAYS` in `src/orders/dates.ts` is the one default; the site's
   copy is compared by a test. Per-order value is `orders.turnaround_days`, fixed once queued.
 - Staging emails all carry a "TEST INVOICE…" banner, club emails included: expected, not a bug.
+- **Documentation (SCRUM-121):** guides are Markdown in `docs/<guide>/` (an `index.md` makes the guide), rendered
+  by `pnpm build` into `dist/guides` and shown in the admin at `/admin/docs`. A broken link, image or `#heading`
+  fails the build. A guide is **admin-only unless its index.md has `<!-- audience: customer -->`**. The customer
+  guide is also copied into the site repo (its parity test compares with this repo's `main`): change it here first.

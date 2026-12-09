@@ -38,6 +38,7 @@ export const ADMIN_MENU: readonly (readonly [string, string])[] = [
   ['/admin/codes', 'Discount codes'],
   ['/admin/documents', 'Documents'],
   ['/admin/retention', 'Retention'],
+  ['/admin/docs', 'Documentation'],
 ];
 
 export function layout(ctx: PageContext, title: string, body: Html): string {

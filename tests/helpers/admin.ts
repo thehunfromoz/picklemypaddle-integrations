@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import { createAdminApp } from '../../src/admin/app.js';
 import { csrfToken } from '../../src/admin/guard.js';
 import { serviceSecret, TrustedProxies } from '../../src/orders/abuse.js';
+import type { DocsSource } from '../../src/docs/source.js';
 import type { TestApp } from './app.js';
 
 export const ATTILA = 'attila@test.picklemypaddle.com';
@@ -22,7 +23,7 @@ export interface TestAdmin {
 
 export async function makeAdmin(
   t: TestApp,
-  opts: { isProduction?: boolean; logins?: string[] | undefined; trusted?: string[]; paymentsConfigured?: boolean; emailAllowList?: string[] } = {},
+  opts: { isProduction?: boolean; logins?: string[] | undefined; trusted?: string[]; paymentsConfigured?: boolean; emailAllowList?: string[]; docs?: DocsSource | null } = {},
 ): Promise<TestAdmin> {
   const csrfKey = await serviceSecret(t.db, 'admin-csrf-key');
   const peer = { address: '127.0.0.1' };
@@ -36,6 +37,7 @@ export async function makeAdmin(
     now: () => t.clock.now,
     peer: (_c: Context) => peer.address,
     paymentsConfigured: opts.paymentsConfigured ?? false,
+    docs: opts.docs ?? null,
     // Stands in for EMAIL_ALLOWLIST: the addresses these tests use for clubs.
     emailAllowList: opts.emailAllowList ?? ['jo@test.picklemypaddle.com'],
   });
