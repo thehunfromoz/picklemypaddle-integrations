@@ -20,28 +20,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Marked } from 'marked';
 import { gfmHeadingId } from 'marked-gfm-heading-id';
+import { DOCS_BASE, INDEX_SLUG, type Audience, type DocGuide, type DocPage, type DocsManifest } from './types.js';
 
-export type Audience = 'customer' | 'admin';
-
-export interface DocPage {
-  slug: string;
-  title: string;
-}
-export interface DocGuide {
-  id: string;
-  title: string;
-  audience: Audience;
-  /** The index page first, then the others by name. */
-  pages: DocPage[];
-}
-export interface DocsManifest {
-  guides: DocGuide[];
-}
-
-/** Where the admin serves documentation. Links in the rendered HTML start here. */
-export const DOCS_BASE = '/admin/docs';
-/** The page slug of a guide's index.md. */
-export const INDEX_SLUG = 'index';
+export { DOCS_BASE, INDEX_SLUG };
+export type { Audience, DocGuide, DocPage, DocsManifest };
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp)$/;

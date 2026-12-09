@@ -3,8 +3,7 @@
  * time (src/docs/build.ts) and shown here. The admin sees every guide; the customer site shows only
  * the customer ones. The pages are Markdown-rendered HTML from this repository, never user input.
  */
-import type { DocGuide } from '../docs/build.js';
-import { DOCS_BASE, INDEX_SLUG } from '../docs/build.js';
+import { DOCS_BASE, INDEX_SLUG, type DocGuide } from '../docs/types.js';
 import { html, raw } from './html.js';
 import { layout, type PageContext } from './pages.js';
 

@@ -6,7 +6,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { DocGuide, DocsManifest } from './build.js';
+import type { DocGuide, DocsManifest } from './types.js';
 
 export interface DocsSource {
   guides(): readonly DocGuide[];

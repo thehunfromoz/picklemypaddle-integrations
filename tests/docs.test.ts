@@ -7,7 +7,9 @@
  * AC3: the admin menu has Documentation on every page, and the section lists every guide.
  * AC4: guide pages and images are served to the admin, and only the admin; unknown names are 404.
  * AC5: documents are Markdown only: raw HTML is shown as text, never run.
+ * AC6: the running service never loads the build code or the Markdown library (the image has neither).
  */
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -193,5 +195,27 @@ describe('AC3 and AC4: the admin Documentation section', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('isn’t built into this copy');
     expect((await a.get('/admin/docs/admin-handbook')).status).toBe(404);
+  });
+});
+
+describe('AC6: the service does not need the Markdown library', () => {
+  /** Every module `entry` loads at run time: its relative imports, followed, ignoring `import type`. */
+  function runtimeImports(entry: string, seen = new Set<string>(), bare = new Set<string>()) {
+    if (seen.has(entry)) return { seen, bare };
+    seen.add(entry);
+    const source = readFileSync(entry, 'utf8');
+    for (const m of source.matchAll(/^\s*(?:import|export)\s+(?!type\b)[^;]*?\sfrom\s+'([^']+)'|^\s*import\s+'([^']+)'|import\(\s*'([^']+)'\s*\)/gm)) {
+      const spec = m[1] ?? m[2] ?? m[3]!;
+      if (spec.startsWith('.')) runtimeImports(path.resolve(path.dirname(entry), spec.replace(/\.js$/, '.ts')), seen, bare);
+      else if (!spec.startsWith('node:')) bare.add(spec);
+    }
+    return { seen, bare };
+  }
+
+  it('server.ts reaches neither src/docs/build.ts nor marked, directly or through any module it imports', () => {
+    const { seen, bare } = runtimeImports(path.resolve('src/server.ts'));
+    expect([...seen].map((f) => path.relative(path.resolve('src'), f))).toContain('docs/source.ts');
+    expect([...seen].map((f) => path.relative(path.resolve('src'), f))).not.toContain('docs/build.ts');
+    expect([...bare].filter((b) => b.startsWith('marked'))).toEqual([]);
   });
 });
