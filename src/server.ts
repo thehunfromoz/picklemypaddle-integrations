@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { fileURLToPath } from 'node:url';
 import { ConfigError, describeConfig, loadConfig, type Config } from './config.js';
 import { createApp } from './app.js';
 import { createPgDb } from './db/db.js';
@@ -13,6 +14,7 @@ import { editedAfterSending } from './clubs/agreements.js';
 import { startJobs } from './jobs.js';
 import { log, logError } from './log.js';
 import { createAdminApp } from './admin/app.js';
+import { loadDocs } from './docs/source.js';
 import { loadAbuseKeys, serviceSecret, TrustedProxies } from './orders/abuse.js';
 import { fsPhotoStore, useImageEngine } from './orders/photos.js';
 import type { PaymentDeps } from './payments/payments.js';
@@ -155,6 +157,8 @@ const admin = createAdminApp({
   seller,
   // SCRUM-85: days a club has to pay.
   clubPaymentTermsDays: config.CLUB_PAYMENT_TERMS_DAYS,
+  // SCRUM-121: the Documentation guides `pnpm build` rendered next to this file (null when run from source).
+  docs: loadDocs(fileURLToPath(new URL('./guides/', import.meta.url))),
 });
 const adminServer = serve({ fetch: admin.fetch, port: config.ADMIN_PORT }, (info) => {
   log('admin_listening', { port: info.port, logins: config.ADMIN_LOGINS?.length ?? 0 });

@@ -7,6 +7,11 @@
  *   pnpm exec tsx tests/e2e/server.ts    (playwright.config.ts starts it)
  */
 import { serve } from '@hono/node-server';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { buildDocs } from '../../src/docs/build.js';
+import { loadDocs } from '../../src/docs/source.js';
 import { createAdminApp } from '../../src/admin/app.js';
 import { serviceSecret, TrustedProxies } from '../../src/orders/abuse.js';
 import { createLead, moveClub } from '../../src/clubs/leads.js';
@@ -65,6 +70,10 @@ for (const project of ['desktop', 'phone']) {
   );
 }
 
+// SCRUM-121: the real documentation, rendered as `pnpm build` does.
+const guidesDir = path.join(await mkdtemp(path.join(tmpdir(), 'pmp-e2e-docs-')), 'guides');
+await buildDocs(path.resolve('docs'), guidesDir);
+
 const admin = createAdminApp({
   db: t.db,
   photos: t.photos,
@@ -74,6 +83,7 @@ const admin = createAdminApp({
   csrfKey: await serviceSecret(t.db, 'admin-csrf-key'),
   paymentsConfigured: true,
   emailAllowList: ['jo@test.picklemypaddle.com'],
+  docs: loadDocs(guidesDir),
 });
 const server = serve({ fetch: admin.fetch, port: E2E_ADMIN_PORT, hostname: '127.0.0.1' }, (info) => {
   console.log(`e2e admin on http://127.0.0.1:${info.port}/admin (order ${reference})`);

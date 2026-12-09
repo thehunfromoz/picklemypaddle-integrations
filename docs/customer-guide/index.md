@@ -1,5 +1,7 @@
 # PickleMyPaddle customer guide
 
+<!-- audience: customer -->
+
 Plain instructions for people who send us paddles to re-grit.
 
 > **Status: pilot.** One page is written, to agree the style (SCRUM-119 and SCRUM-121, in the

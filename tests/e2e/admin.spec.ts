@@ -425,3 +425,27 @@ test('writes off part of a club invoice, then records a payment and a refund', a
   await expect(page.getByRole('heading', { name: 'Disputed invoices' })).toBeVisible();
   await expect(page.getByTestId('disputed-invoice')).toContainText('charged A$88');
 });
+
+// SCRUM-121: Documentation in the ☰ menu → a guide → a page, with its images, on a desktop and a phone-sized screen.
+test('the ☰ menu opens Documentation: guides, pages and images load, and nothing scrolls sideways', async ({ page }) => {
+  await page.goto('/admin/orders');
+  await summary(page, '☰ Menu').click();
+  await page.locator('header.bar details.menu').getByRole('link', { name: 'Documentation', exact: true }).click();
+  await expect(page.locator('h1')).toHaveText('Documentation');
+  await expect(page.getByTestId('guide-customer-guide')).toContainText('Customers see this too');
+  await expect(page.getByTestId('guide-admin-handbook')).toContainText('Admin only');
+
+  await page.getByTestId('guide-admin-handbook').getByRole('link', { name: 'A direct order, start to finish' }).click();
+  await expect(page.getByTestId('doc-page').locator('h1')).toHaveText('A direct order, start to finish');
+  // Its pictures load through the admin's own route.
+  const img = page.getByTestId('doc-page').locator('img').first();
+  await img.scrollIntoViewIfNeeded();
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  // A link into another page's heading lands on that heading.
+  await page.getByRole('link', { name: 'Payment problems' }).first().click();
+  await expect(page).toHaveURL(/\/admin\/docs\/admin-handbook\/troubleshooting#a-payment-wasnt-applied$/);
+  await expect(page.locator('#a-payment-wasnt-applied')).toBeVisible();
+  // Wide tables scroll inside themselves, not the page (phone-sized screens).
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});

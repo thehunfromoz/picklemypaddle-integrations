@@ -122,4 +122,19 @@ article.doc { overflow-wrap: anywhere; }
 details.link-requests { margin: 1.5rem 0; }
 details.link-requests > summary { cursor: pointer; }
 details.link-requests > summary h2 { display: inline; font-size: 1.1rem; }
+/* SCRUM-121: the Documentation section (rendered Markdown). Wide tables scroll on their own. */
+.docs-nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem; margin: .25rem 0 1rem; padding: 0; }
+.docs-nav a { display: inline-block; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: #fff; font-size: .9rem; }
+.docs-nav a[aria-current="page"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+ul.docs-pages { margin: .25rem 0 1rem; }
+article.docs { max-width: 46rem; overflow-wrap: break-word; }
+article.docs h1 { margin-top: 0; }
+article.docs img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: .4rem; }
+article.docs table { display: block; overflow-x: auto; border-collapse: collapse; margin: 1rem 0; }
+article.docs th, article.docs td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; vertical-align: top; }
+article.docs th { background: #eef1f7; }
+article.docs blockquote { margin: 1rem 0; padding: .1rem 1rem; border-left: 4px solid var(--blue); background: #eef1f7; }
+article.docs code { background: #eef1f7; padding: .05rem .3rem; border-radius: .25rem; font-size: .9em; }
+article.docs pre { overflow-x: auto; background: #eef1f7; padding: .75rem; border-radius: .4rem; }
+article.docs pre code { background: none; padding: 0; }
 `;

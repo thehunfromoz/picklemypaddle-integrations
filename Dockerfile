@@ -10,6 +10,8 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
 RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+# SCRUM-121: the Markdown that `pnpm build` renders into dist/guides, which the admin serves.
+COPY docs ./docs
 RUN pnpm build && pnpm prune --prod
 
 FROM node:22-alpine
