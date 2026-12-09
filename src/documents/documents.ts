@@ -274,6 +274,40 @@ export function creditNoteSnapshot(number: string, issuedOn: string, original: D
   });
 }
 
+/**
+ * SCRUM-116: an adjustment note (a "Credit note" before GST registration) for lines written off a club
+ * invoice. Follows the invoice's GST treatment; once registered, its lines are before GST, like the
+ * invoice's, and the GST written off is its own line. Never carries Attila's reason.
+ */
+export function adjustmentNoteSnapshot(
+  number: string,
+  issuedOn: string,
+  invoice: DocumentSnapshot,
+  lines: DocumentLine[],
+  amounts: { subtotalCents: number; gstCents: number },
+  seller: Seller,
+): DocumentSnapshot {
+  if (!lines.length || amounts.subtotalCents <= 0 || !Number.isInteger(amounts.subtotalCents) || !Number.isInteger(amounts.gstCents) || amounts.gstCents < 0) {
+    throw new DocumentError('bad_amount', 'An adjustment note is for a positive amount.');
+  }
+  const exclusive = invoice.treatment === 'gst_exclusive';
+  return finish({
+    number,
+    kind: 'credit_note',
+    issuedOn,
+    treatment: invoice.treatment,
+    test: invoice.test,
+    seller: { ...seller, email: invoice.seller.email },
+    buyer: invoice.buyer,
+    reference: invoice.reference,
+    refersTo: { number: invoice.number, issuedOn: invoice.issuedOn },
+    lines,
+    ...(exclusive ? { subtotalCents: amounts.subtotalCents } : {}),
+    totalCents: amounts.subtotalCents + (exclusive ? amounts.gstCents : 0),
+    notes: [`This reduces the amount of invoice ${invoice.number}.`],
+  });
+}
+
 type Draft = Omit<DocumentSnapshot, 'v' | 'heading' | 'seller' | 'gstCents' | 'gstLine'> & { seller: Seller };
 
 function finish(d: Draft): DocumentSnapshot {
@@ -448,6 +482,11 @@ export function addDays(iso: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
+/** SCRUM-116: issues a club adjustment note (made by the caller) against an invoice of a batch. */
+export async function issueDocument(q: Queryable, snap: DocumentSnapshot, row: { batchId: string; refersTo: string; now: Date }): Promise<string> {
+  return insert(q, snap, { orderId: null, batchId: row.batchId, paymentId: null, refersTo: row.refersTo, now: row.now, paid: null });
+}
+
 /**
  * Issues a credit note for `cents` refunded against a payment's receipt, and queues the "Refund
  * issued" email. Returns null when the payment has no receipt (a flagged payment that was never
@@ -562,6 +601,8 @@ export function documentDate(iso: string): string {
 export function paidLine(v: DocumentView): string | null {
   if (!v.paid) return null;
   if (v.snapshot.kind === 'credit_note') return `Refunded to the card on ${documentDate(v.paid.on)}.`;
+  // SCRUM-116: written off in part or in full by an adjustment note.
+  if (v.paid.method.includes('adjustment note')) return `Settled in full by ${v.paid.method} on ${documentDate(v.paid.on)}.`;
   return `Paid in full by ${v.paid.method} on ${documentDate(v.paid.on)}.`;
 }
 

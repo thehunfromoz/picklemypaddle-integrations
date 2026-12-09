@@ -17,6 +17,8 @@ import {
 } from '../documents/documents.js';
 import { dollars, html, type Html } from './html.js';
 import { layout, type PageContext } from './pages.js';
+import { disputedInvoiceBlock } from './club-pages.js';
+import type { DisputedInvoice } from '../clubs/write-offs.js';
 
 /** SCRUM-85: a club batch's reference (PMPB-…) rather than an order's. */
 const isBatch = (reference: string) => reference.startsWith('PMPB-');
@@ -69,14 +71,15 @@ ${shownNotes(v).map((n) => html`<p class="small">${n}</p>`)}
 </article>`;
 }
 
-export function documentPage(ctx: PageContext, v: DocumentView): string {
+export function documentPage(ctx: PageContext, v: DocumentView, disputed: DisputedInvoice | null = null): string {
   return layout(
     ctx,
     v.snapshot.number,
     html`<p class="no-print"><a href="/admin/documents">← Documents</a>${v.snapshot.reference ? html` · <a href="${referenceHref(v.snapshot.reference)}">${isBatch(v.snapshot.reference) ? 'Batch' : 'Order'} ${v.snapshot.reference}</a>` : ''}</p>
 <p class="no-print small">To print it or save it as a PDF, use your browser’s Print (Ctrl+P or ⌘P). It prints without the admin’s header.</p>
 ${documentBody(v)}
-<p class="no-print small">SHA-256 of the issued document: <code>${v.sha256}</code></p>`,
+<p class="no-print small">SHA-256 of the issued document: <code>${v.sha256}</code></p>
+${disputed ? html`<div class="no-print"><h2>Written off (for you only)</h2>${disputedInvoiceBlock(disputed, { withBatch: true })}<p class="small"><a href="/admin/batches/${disputed.batchReference}#write-off">Write off more on the batch page</a></p></div>` : ''}`,
   );
 }
 

@@ -291,7 +291,7 @@ describe('AC2 and AC3: what the page shows', () => {
         // Newest first; 7 Dec + 20 business days (Christmas, the Boxing Day holiday and New Year's Day skipped).
         { reference: newer.reference, method: 'pickup', status: 'collected', statusLabel: 'Collected', collectedOn: '2026-12-07', paddleCount: 3, unchangedCount: 0, returnedOn: null, turnaroundDays: 20, expectedBackBy: '2027-01-07', invoice: null },
         // 1 Dec + 10 business days.
-        { reference: older.reference, method: 'pickup', status: 'invoiced', statusLabel: 'Invoiced', collectedOn: '2026-12-01', paddleCount: 5, unchangedCount: 1, returnedOn: null, turnaroundDays: 10, expectedBackBy: '2026-12-15', invoice: { number: invoice.number, totalCents: invoice.totalCents, balanceCents: invoice.totalCents } },
+        { reference: older.reference, method: 'pickup', status: 'invoiced', statusLabel: 'Invoiced', collectedOn: '2026-12-01', paddleCount: 5, unchangedCount: 1, returnedOn: null, turnaroundDays: 10, expectedBackBy: '2026-12-15', invoice: { number: invoice.number, totalCents: invoice.totalCents, balanceCents: invoice.totalCents, adjustments: [] } },
       ],
     });
     // AC3: nothing about people or the business side: no addresses, emails, notes or ids.

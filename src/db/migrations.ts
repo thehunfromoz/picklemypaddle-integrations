@@ -905,6 +905,36 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE TRIGGER club_refunds_frozen BEFORE UPDATE OR DELETE ON club_refunds FOR EACH ROW EXECUTE FUNCTION club_refunds_frozen();
     `,
   },
+  {
+    version: 31,
+    name: 'club write-offs',
+    sql: `
+      -- SCRUM-116 (decided 8 and 9 Dec 2026): part or all of a line of an issued club invoice written
+      -- off, with Attila's reason (never shown to the club). Each write-off issues an adjustment note
+      -- (a credit_note document referring to the invoice); one note can cover several lines, one row
+      -- each. The line is copied as it was on the invoice. Rows are never edited or deleted.
+      CREATE TABLE club_write_offs (
+        id                bigserial PRIMARY KEY,
+        invoice_id        bigint NOT NULL REFERENCES documents (id),
+        note_id           bigint NOT NULL REFERENCES documents (id),
+        line_index        integer NOT NULL CHECK (line_index >= 0),
+        line_description  text NOT NULL,
+        line_amount_cents integer NOT NULL CHECK (line_amount_cents > 0),
+        amount_cents      integer NOT NULL CHECK (amount_cents > 0 AND amount_cents <= line_amount_cents),
+        reason            text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+        recorded_at       timestamptz NOT NULL,
+        recorded_by       text NOT NULL,
+        UNIQUE (note_id, line_index)
+      );
+      CREATE INDEX club_write_offs_invoice_idx ON club_write_offs (invoice_id);
+      CREATE FUNCTION club_write_offs_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'write-offs are never edited or deleted: record a new entry instead';
+      END
+      $$;
+      CREATE TRIGGER club_write_offs_frozen BEFORE UPDATE OR DELETE ON club_write_offs FOR EACH ROW EXECUTE FUNCTION club_write_offs_frozen();
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

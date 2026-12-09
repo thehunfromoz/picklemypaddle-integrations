@@ -78,6 +78,8 @@ export interface EmailPayload {
   refund?: boolean;
   /** SCRUM-101: Stripe's refunded total went down; nothing was changed and Attila should check. */
   refundCheck?: boolean;
+  /** SCRUM-116: what is owing on the invoice once an adjustment note is issued (negative: overpaid). */
+  balanceCents?: number;
   /** Review alert: whether the customer allowed quoting (SCRUM-33). */
   permission?: boolean;
   /** SCRUM-84: the receipt or credit note the email links (documents.id). */
@@ -423,6 +425,7 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
   const payload: EmailPayload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
   let tokenId: string | null = null;
   let invoice: TemplateContext['invoice'];
+  let adjustmentOf: TemplateContext['adjustment'];
   if (payload.documentId) {
     const { rows: docs } = await db.query<{ id: string; number: string; snapshot: string }>(
       'SELECT id, number, snapshot FROM documents WHERE id = $1 AND batch_id = $2',
@@ -442,6 +445,7 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
     const snap = JSON.parse(doc.snapshot) as DocumentSnapshot;
     // Found by what each line is, not where it sits (SCRUM-115: a postage-only invoice has no paddle line).
     const line = (start: string) => snap.lines.find((l) => l.description.startsWith(start));
+    if (snap.kind === 'credit_note' && snap.refersTo) adjustmentOf = { invoiceNumber: snap.refersTo.number, balanceCents: payload.balanceCents ?? 0 };
     invoice = {
       number: doc.number,
       url: clubDocumentUrl(settings.siteUrl, doc.number, token),
@@ -469,6 +473,7 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
     problem: payload.problem,
     refund: payload.refund,
     refundCheck: payload.refundCheck,
+    adjustment: adjustmentOf,
     adminUrl: settings.adminUrl ? `${settings.adminUrl}/admin/batches/${batch.reference}` : null,
   };
   try {

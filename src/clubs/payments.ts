@@ -143,19 +143,25 @@ async function reopen(q: Queryable, documentId: string, batchId: string, now: Da
   return null;
 }
 
-/** How the paid state reads on the invoice: "PayID", "card", or e.g. "PayID and card". */
-function methodWords(methods: ClubPaymentMethod[]): string {
-  const unique = [...new Set(methods)].map((m) => METHOD_LABELS[m]);
+/** How the paid state reads on the invoice: "PayID", "card", e.g. "PayID and card", or with an adjustment note (SCRUM-116). */
+function methodWords(methods: string[]): string {
+  const unique = [...new Set(methods)];
   return unique.length <= 1 ? unique[0] ?? 'payment' : `${unique.slice(0, -1).join(', ')} and ${unique[unique.length - 1]}`;
 }
 
-/** Once the payments reach the total: the invoice's paid state (set once) and the batch to Paid. */
-async function settle(q: Queryable, documentId: string, batchId: string, now: Date): Promise<boolean> {
+/**
+ * Once the payments and adjustment notes (SCRUM-116) cover the total: the invoice's paid state (set
+ * once) and the batch to Paid. An invoice written off in full with nothing paid is settled by its note.
+ */
+export async function settleInvoice(q: Queryable, documentId: string, batchId: string, now: Date): Promise<boolean> {
   const { balanceCents } = await invoiceBalance(q, documentId);
   if (balanceCents > 0) return false;
   const pays = await paymentsOfInvoice(q, documentId);
-  const lastDay = pays.reduce((d, p) => (p.paidOn > d ? p.paidOn : d), pays[0]?.paidOn ?? sydneyDate(now));
-  await q.query(`UPDATE documents SET paid_on = $2::date, paid_method = $3 WHERE id = $1 AND paid_on IS NULL`, [documentId, lastDay, methodWords(pays.map((p) => p.method))]);
+  const { rows: notes } = await q.query<{ issued_on: string }>(`SELECT issued_on::text AS issued_on FROM documents WHERE refers_to = $1 AND kind = 'credit_note'`, [documentId]);
+  const days = [...pays.map((p) => p.paidOn), ...notes.map((n) => n.issued_on)];
+  const lastDay = days.reduce((d, x) => (x > d ? x : d), days[0] ?? sydneyDate(now));
+  const methods = [...pays.map((p) => METHOD_LABELS[p.method]), ...(notes.length ? ['adjustment note'] : [])];
+  await q.query(`UPDATE documents SET paid_on = $2::date, paid_method = $3 WHERE id = $1 AND paid_on IS NULL`, [documentId, lastDay, methodWords(methods)]);
   const { rows } = await q.query<{ club_id: string }>(
     `UPDATE batches SET status = 'paid', status_changed_at = $2, updated_at = $2 WHERE id = $1 AND status = 'invoiced' RETURNING club_id`,
     [batchId, now],
@@ -208,7 +214,7 @@ export async function recordClubPayment(
       `INSERT INTO club_payments (document_id, method, amount_cents, paid_on, reference, recorded_at, recorded_by) VALUES ($1, $2, $3, $4::date, $5, $6, $7)`,
       [b.document_id, args.method, args.amountCents, args.paidOn, reference || null, args.now, args.by],
     );
-    const paidInFull = await settle(q, b.document_id, b.batch_id, args.now);
+    const paidInFull = await settleInvoice(q, b.document_id, b.batch_id, args.now);
     log('club_payment_recorded', { batch: args.batchReference, method: args.method, paidInFull });
     return { paidInFull, balanceCents: balanceCents - args.amountCents };
   });
@@ -423,7 +429,7 @@ export async function applyClubSession(deps: PaymentDeps, session: CheckoutSessi
       `INSERT INTO club_payments (document_id, method, amount_cents, paid_on, reference, payment_id, recorded_at, recorded_by) VALUES ($1, 'card', $2, $3::date, $4, $5, $6, 'stripe')`,
       [documentId, amount, sydneyDate(paidAt), pi.id, inserted[0]!.id, now],
     );
-    await settle(q, documentId, b!.batch_id, now);
+    await settleInvoice(q, documentId, b!.batch_id, now);
     // Refunded in Stripe before this payment was applied (the refund event found no payment then).
     if ((charge?.amount_refunded ?? 0) > 0) {
       await recordCardRefund(q, {

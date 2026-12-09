@@ -213,7 +213,8 @@ export interface ClubPageBatch {
   returnedOn: string | null;
   turnaroundDays: number;
   expectedBackBy: string | null;
-  invoice: { number: string; totalCents: number; balanceCents: number } | null;
+  /** adjustments: SCRUM-116 adjustment notes against the invoice (numbers and amounts only). */
+  invoice: { number: string; totalCents: number; balanceCents: number; adjustments: { number: string; totalCents: number }[] } | null;
 }
 
 export type ClubPageView =
@@ -228,10 +229,13 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
   const { rows } = await q.query<{
     reference: string; method: BatchMethod; status: BatchStatus; collected_on: string; paddle_count: number; unchanged_count: number;
     returned_on: string | null; turnaround_days: number | null; invoice_number: string | null; invoice_total: number | null; invoice_paid: number | null;
+    adjustments: { number: string; totalCents: number }[] | string | null;
   }>(
     `SELECT b.reference, b.method, b.status, b.collected_on::text AS collected_on, b.paddle_count, b.unchanged_count,
             b.returned_on::text AS returned_on, b.turnaround_days, d.number AS invoice_number, d.total_cents AS invoice_total,
-            ${CLUB_SETTLED_SQL('d')} AS invoice_paid
+            ${CLUB_SETTLED_SQL('d')} AS invoice_paid,
+            (SELECT json_agg(json_build_object('number', n.number, 'totalCents', n.total_cents) ORDER BY n.id) FROM documents n
+              WHERE n.refers_to = d.id AND n.kind = 'credit_note') AS adjustments
        FROM batches b LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'
       WHERE b.club_id = $1::uuid AND b.status <> 'cancelled'
       ORDER BY b.collected_on DESC, b.created_at DESC LIMIT 200`,
@@ -251,7 +255,11 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
       turnaroundDays,
       expectedBackBy: expectedBackBy({ collectedOn: r.collected_on, turnaroundDays, returnedOn: r.returned_on, status: r.status }),
       invoice: r.invoice_number
-        ? { number: r.invoice_number, totalCents: Number(r.invoice_total), balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0) }
+        ? {
+            number: r.invoice_number, totalCents: Number(r.invoice_total), balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0),
+            // SCRUM-116: adjustment notes against the invoice (numbers and amounts only).
+            adjustments: (typeof r.adjustments === 'string' ? (JSON.parse(r.adjustments) as { number: string; totalCents: number }[]) : r.adjustments ?? []).map((a) => ({ number: a.number, totalCents: Number(a.totalCents) })),
+          }
         : null,
     };
   });
