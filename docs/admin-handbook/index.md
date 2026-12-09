@@ -4,8 +4,17 @@ How to run PickleMyPaddle from the admin, written for the owner and organised by
 screen. Each section follows one job from start to finish and says, at every step:
 
 - **You do:** what to click and type in the admin.
-- **The customer gets:** the email that goes out at that moment.
-- **The customer sees:** what their private order-status page shows.
+- **Customer view:** a short pointer to the matching step in the
+  [customer guide](../customer-guide/index.md), which shows the email the customer gets and the
+  order-status page they see.
+
+The usual path is documented in full. Statuses and events that are less common are listed in a table
+with what each means, and what to do about them is in the troubleshooting page.
+
+> **Who sees what (planned).** The **customer guide** is for customers and for you. This **admin
+> handbook** is for you only. Both are to be reachable from a Documentation entry in the admin's
+> menu; customers see only the customer guide on the website. This pilot is the Markdown. See the
+> pull request for how the HTML is proposed to follow.
 
 > **Status: pilot.** Only the first section is written. It is here so the level of detail and the
 > style can be agreed before the rest is written (SCRUM-121, in the documentation epic SCRUM-118).
@@ -16,6 +25,7 @@ screen. Each section follows one job from start to finish and says, at every ste
 | # | Section | State |
 | --- | --- | --- |
 | 1 | [A direct order, start to finish](direct-order.md) | Pilot, for review |
+| 1b | [Troubleshooting: direct orders](troubleshooting.md) | Pilot, for review |
 | 2 | Daily and weekly routine | Not yet written |
 | 3 | Clubs: from first contact to a returned batch | Not yet written (depends on the club programme, SCRUM-95/96) |
 | 4 | Payments, receipts and invoices | Not yet written |
@@ -36,6 +46,7 @@ grouping suit you.
   and the live admin do not.
 - Order references (like `PMP-Q3SXS`) differ from picture to picture because several test orders
   were used. Yours will be different again.
+- Pictures of what the customer sees are in the [customer guide](../customer-guide/your-order.md), not here.
 - Emails are shown as the real email templates render them. Staging does not deliver mail to test
   addresses, so these are not photographs of an inbox.
 - Pictures show a moment in time. If a button or a word has changed, the words in the text are the
