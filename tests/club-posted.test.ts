@@ -110,6 +110,13 @@ describe('"I’ve posted a box"', () => {
     }
   });
 
+  it('one address for both contacts gets one note (SCRUM-130 AC1, AC2)', async () => {
+    const { club: c, token } = await club();
+    await t.db.query('UPDATE clubs SET contact_email = billing_email WHERE id = $1', [c.id]);
+    await post(token);
+    expect((await sendMail()).map((m) => m.to).sort()).toEqual([ALERT_TO, BILLING].sort());
+  });
+
   it('a refused announcement (no agreement, too many on their way) sends nothing (SCRUM-130 AC7)', async () => {
     const { token } = await club({ agreement: false });
     expect((await post(token)).status).toBe(409);

@@ -70,6 +70,7 @@ describe('loadConfig', () => {
       expect(problems({ ...prod, ORDER_LIMIT_PER_IP_HOUR: '6' })[0]).toMatch(/^ORDER_LIMIT_PER_IP_HOUR can't be relaxed in production/);
       expect(problems({ ...prod, ORDER_MIN_FILL_SECONDS: '1' })[0]).toMatch(/^ORDER_MIN_FILL_SECONDS can't be relaxed in production/);
       expect(problems({ ...prod, STATUS_LIMIT_PER_IP_HOUR: '121' })[0]).toMatch(/^STATUS_LIMIT_PER_IP_HOUR can't be relaxed in production/);
+      expect(loadConfig({ ...prod, STATUS_LIMIT_PER_IP_HOUR: '120' }).STATUS_LIMIT_PER_IP_HOUR).toBe(120); // the default itself is allowed
       expect(loadConfig({ ...prod, STATUS_LIMIT_PER_IP_HOUR: '60' }).STATUS_LIMIT_PER_IP_HOUR).toBe(60);
       expect(loadConfig({ ...prod, ORDER_LIMIT_PER_IP_HOUR: '2', ORDER_MIN_FILL_SECONDS: '5' }).ORDER_LIMIT_PER_IP_HOUR).toBe(2);
     });

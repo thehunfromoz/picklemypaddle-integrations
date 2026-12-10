@@ -12,6 +12,7 @@
  */
 import { randomInt } from 'node:crypto';
 import type { Db, Queryable } from '../db/db.js';
+import { log } from '../log.js';
 import { enqueueClubContactsEmail, enqueueClubEmail } from '../email/outbox.js';
 import { addBusinessDays, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
@@ -249,7 +250,9 @@ export async function requestPickup(db: Db, clubId: string, value: ValidPickup, 
         await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [clubId, now]);
         await enqueueClubEmail(q, clubId, 'alert_club_pickup', now, { pickupReference: reference });
         // SCRUM-130: both contacts are told, so a link in the wrong hands is noticed quickly. No link, token or note.
-        await enqueueClubContactsEmail(q, clubId, 'club_pickup', now, { pickupReference: reference, pickupEvent: 'requested' });
+        const told = await enqueueClubContactsEmail(q, clubId, 'club_pickup', now, { pickupReference: reference, pickupEvent: 'requested' });
+        // A club with no email address on file can't be told; the request still stands, but say so in the log.
+        if (told === 0) log('club_contacts_not_notified', { club: clubId, template: 'club_pickup' });
         return { reference };
       });
     } catch (err) {

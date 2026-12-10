@@ -94,6 +94,13 @@ describe('the Replace prompt after a contact change (AC4)', () => {
     void setClubActive;
   });
 
+  it('a link that was replaced away or revoked is not a working link, so no prompt (AC4)', async () => {
+    const { club: c, admin } = await clubWithLink();
+    await t.db.query('UPDATE club_link_tokens SET revoked_at = now() WHERE club_id = $1', [c.id]);
+    expect(location(await postClubDetails(admin, t.db, c.id, { billingEmail: NEW_BILLING }))).toBe(`/admin/clubs/${c.id}?done=club_saved`);
+    expect(prompt(await club(admin, c.id, '?replace=1'))).toBe(false);
+  });
+
   it('a made-up ?replace=1 shows nothing when there is no working link', async () => {
     const { club: c, admin } = await clubWithLink({ link: false });
     expect(prompt(await club(admin, c.id, '?replace=1'))).toBe(false);
@@ -141,6 +148,27 @@ describe('when the link was last sent and replaced (AC6)', () => {
     const html = await club(admin, c.id);
     expect(html).toMatch(/Last replaced:[^<]*20 Dec 2026/);
     expect(html).toMatch(/Last sent:[^<]*20 Dec 2026/);
+  });
+
+  it('a send newer than the last Replace shows both days (AC6)', async () => {
+    const { club: c, admin } = await clubWithLink();
+    t.clock.now = new Date('2026-12-12T01:00:00Z');
+    await sendClubLink(t.db, c.id, { replace: true, now: t.clock.now });
+    t.clock.now = new Date('2026-12-15T01:00:00Z');
+    await sendClubLink(t.db, c.id, { replace: false, now: t.clock.now });
+    const html = await club(admin, c.id);
+    expect(html).toMatch(/Last sent:[^<]*15 Dec 2026/);
+    expect(html).toMatch(/Last replaced:[^<]*12 Dec 2026/);
+  });
+
+  it('a link that went out only with the welcome, a batch email or a request is still "sent" (AC6)', async () => {
+    const { club: c, admin } = await clubWithLink({ link: false });
+    for (const [kind, at] of [['welcome', '2026-12-11T01:00:00Z'], ['batch', '2026-12-13T01:00:00Z'], ['requested', '2026-12-14T01:00:00Z']] as const) {
+      await t.db.query('INSERT INTO club_link_events (club_id, kind, at) VALUES ($1, $2, $3)', [c.id, kind, at]);
+    }
+    const html = await club(admin, c.id);
+    expect(html).toMatch(/Last sent:[^<]*14 Dec 2026/);
+    expect(html).toMatch(/Last replaced:[^<]*never/i);
   });
 
   it('a club that never had a link says so', async () => {

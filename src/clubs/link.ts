@@ -293,15 +293,16 @@ export interface ClubLinkFacts {
 export async function clubLinkFacts(q: Queryable, clubId: string): Promise<ClubLinkFacts> {
   const { rows: t } = await q.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens WHERE club_id = $1::uuid AND revoked_at IS NULL', [clubId]);
   const { rows: e } = await q.query<{ kind: string; at: Date }>(
-    `SELECT kind, max(at) AS at FROM club_link_events WHERE club_id = $1::uuid AND kind IN ('sent', 'replaced') GROUP BY kind`,
+    `SELECT kind, max(at) AS at FROM club_link_events WHERE club_id = $1::uuid GROUP BY kind`,
     [clubId],
   );
-  const at = (kind: string) => {
-    const r = e.find((x) => x.kind === kind);
-    return r ? new Date(r.at) : null;
+  // The link goes out by Send, Replace, the welcome on accepting the agreement, with a batch email, and when the club
+  // asks for it again: every one of them is a send (and a Replace is both a replace and a send).
+  const times = e.map((x) => new Date(x.at));
+  const replaced = e.find((x) => x.kind === 'replaced');
+  return {
+    working: Number(t[0]?.n ?? 0) > 0,
+    lastSent: times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null,
+    lastReplaced: replaced ? new Date(replaced.at) : null,
   };
-  const sent = at('sent');
-  const replaced = at('replaced');
-  // A Replace sends a fresh link too, so "last sent" is the later of the two.
-  return { working: Number(t[0]?.n ?? 0) > 0, lastSent: sent && replaced ? (sent > replaced ? sent : replaced) : sent ?? replaced, lastReplaced: replaced };
 }

@@ -523,7 +523,7 @@ export interface ClubPageData {
   disputed: DisputedInvoice[];
   log: ChangeEntry[];
   /** SCRUM-130: whether the club's link works and when it was last sent and replaced. */
-  link?: ClubLinkFacts;
+  link: ClubLinkFacts;
   query: ClubPageQuery;
 }
 
@@ -569,7 +569,7 @@ ${
 <h2 id="batches">Batches</h2>
 ${batches.length ? pagedTable(club.id, { ...q, page: { ...q.page, batches: shownBatches.page } }, 'batches', 'Batches', batchRows(shownBatches.rows, false, today), shownBatches, batches.length) : html`<p class="empty">No batches yet.</p>`}
 ${agreementSection(ctx, club, data.agreements, data.live, today, q)}
-${linkSection(ctx, club, data.link ?? { working: false, lastSent: null, lastReplaced: null }, q.replacePrompt)}
+${linkSection(ctx, club, data.link, q.replacePrompt)}
 ${disputedSection(club, data.disputed, q)}
 ${changeLogSection(club, data.log, q)}`,
   );

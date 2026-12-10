@@ -405,7 +405,7 @@ async function sendOne(deps: OutboxDeps, row: OutboxRow, now: Date): Promise<key
     // A temporary failure (a timeout, say) may still have been delivered, and the retry reuses the
     // idempotency key, so the provider drops it: that delivered email's link must keep working. A kept
     // token is harmless: only its hash is stored and it expires with the order's links.
-    if (tokenId && permanent) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
+    if (tokenId && permanent) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch((e) => logError('token_cleanup_failed', e, { ...ref, reference: order.reference }));
     if (permanent || row.attempts >= MAX_ATTEMPTS) {
       await settle(db, row.id, { state: 'failed', error: code }, now);
       logError('email_failed', err, { ...ref, reference: order.reference, code, attempt: row.attempts });

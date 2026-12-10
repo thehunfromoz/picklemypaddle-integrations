@@ -8,6 +8,7 @@
  * agreed, he rejects with a reason the club is told.
  */
 import type { Db, Queryable } from '../db/db.js';
+import { log } from '../log.js';
 import { enqueueClubContactsEmail, enqueueClubEmail, enqueueClubLinkEmails } from '../email/outbox.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 import { ISO_DATE_RE, sydneyDate, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
@@ -107,7 +108,9 @@ export async function announcePostedBox(db: Db, clubId: string, value: ValidPost
         await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [clubId, now]);
         await enqueueClubEmail(q, clubId, 'alert_club_posted', now, { batchId: String(rows[0]!.id) });
         // SCRUM-130: both contacts are told, so a link in the wrong hands is noticed quickly. No link, token or note.
-        await enqueueClubContactsEmail(q, clubId, 'club_posted', now, { batchId: String(rows[0]!.id), boxEvent: 'announced' });
+        const told = await enqueueClubContactsEmail(q, clubId, 'club_posted', now, { batchId: String(rows[0]!.id), boxEvent: 'announced' });
+        // A club with no email address on file can't be told; the box still stands, but say so in the log.
+        if (told === 0) log('club_contacts_not_notified', { club: clubId, template: 'club_posted' });
         return { reference };
       });
     } catch (err) {

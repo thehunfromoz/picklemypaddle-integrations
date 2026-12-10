@@ -2,7 +2,7 @@
  * Order emails (SCRUM-69): templates, the Resend adapter, the allow-list and the outbox.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKOFF_MINUTES, isAllowed, linksMailer, MAX_ATTEMPTS, processOutbox, retryEmail, type MailSettings, type OutboxDeps } from '../src/email/outbox.js';
+import { BACKOFF_MINUTES, enqueueOrderEmail, isAllowed, linksMailer, MAX_ATTEMPTS, processOutbox, retryEmail, type MailSettings, type OutboxDeps } from '../src/email/outbox.js';
 import { ALERT_TO, FROM, REPLY_TO, resendSender, SendError, type EmailMessage, type EmailSender } from '../src/email/sender.js';
 import { placeholdersIn, render, sampleContext, TEMPLATES } from '../src/email/templates.js';
 import { lookupStatus, requestLinks } from '../src/orders/status.js';
@@ -284,13 +284,16 @@ describe(`order emails through the outbox (${DB_BACKEND})`, () => {
     expect((await rowsOf(t))[0]).toMatchObject({ state: 'failed', last_error: 'http:422' });
     expect(await count(t.db, 'status_tokens')).toBe(tokensBefore);
 
-    // A render error: the customer's email can't be built, so nothing was sent.
-    await post(t, await orderForm(t, { email: 'player+2@test.picklemypaddle.com' }));
+    // A render error: the template itself can't be built (a payment reminder with no lapse date), so nothing was sent.
+    await t.db.query(`DELETE FROM outbox WHERE state = 'failed'`);
+    const orderId = (await t.db.query<{ id: string }>('SELECT id FROM orders LIMIT 1')).rows[0]!.id;
+    await enqueueOrderEmail(t.db, orderId, 'payment_reminder', t.clock.now, {});
     const before2 = await count(t.db, 'status_tokens');
-    const broken: EmailSender = { name: 'broken', send: async () => { throw new TypeError('cannot render'); } };
-    await processOutbox(outbox(t, broken));
-    expect((await rowsOf(t)).filter((r) => r.template === 'customer_submitted').at(-1)).toMatchObject({ state: 'failed', last_error: 'render:TypeError' });
-    expect(await count(t.db, 'status_tokens')).toBe(before2);
+    const spy = fakeSender();
+    await processOutbox(outbox(t, spy));
+    expect((await rowsOf(t)).find((r) => r.template === 'payment_reminder')).toMatchObject({ state: 'failed', last_error: expect.stringMatching(/^render:/) });
+    expect(spy.sent.map((m) => m.subject).join()).not.toContain('reminder'); // nothing was sent for it
+    expect(await count(t.db, 'status_tokens')).toBe(before2); // the token minted for it is gone again
   });
 
   it('when every attempt fails temporarily the email is failed but the last token is kept (SCRUM-99 AC3)', async () => {

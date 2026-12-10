@@ -696,7 +696,10 @@ export function createAdminApp(deps: AdminDeps) {
       log('admin_club_saved', { club: club.id });
       const done = saved.venueChanged ? (saved.overridden ? 'club_saved_override' : 'club_saved_venue') : 'club_saved';
       // SCRUM-130: an offer to Replace the link, only when a contact's email changed on an Active club with a working link.
-      const offerReplace = saved.contactEmailChanged && club.status === 'active' && (await clubLinkFacts(deps.db, club.id)).working;
+      // The save has already happened: if the link can't be looked up, skip the offer rather than fail the page.
+      const offerReplace =
+        saved.contactEmailChanged && club.status === 'active' &&
+        (await clubLinkFacts(deps.db, club.id).then((f) => f.working, (e) => (logError('club_link_facts_failed', e, { club: club.id }), false)));
       return c.redirect(`/admin/clubs/${club.id}?done=${done}${offerReplace ? '&replace=1' : ''}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;

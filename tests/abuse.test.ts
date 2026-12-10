@@ -139,7 +139,7 @@ describe(`status-link lookups are rate limited per IP (SCRUM-128, ${DB_BACKEND})
     expect((await lookup(t, 'status')).status).toBe(404);
   });
 
-  it('a real customer reloading their status page is never limited by accident, and a refusal never echoes the token (AC1)', async () => {
+  it('a customer’s valid link works up to the limit, and a refusal never echoes the token (AC1)', async () => {
     t = await makeApp({ env: { STATUS_LIMIT_PER_IP_HOUR: '3' } });
     const placed = await post(t, await orderForm(t));
     const { statusToken } = (await placed.json()) as { statusToken: string };
