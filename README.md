@@ -774,7 +774,10 @@ members' details, so only the club's name and billing details are held here.
   rough size, Method and notes, one Save. Billing is needed for an Active or Inactive club; a lead gives
   all three or none. A changed venue works out the service area's default again; the Method override
   still wins, and the page says so. The contact's email is held to the staging allow-list only when it
-  changes. The old `/venue` and `/fulfilment` routes are gone.
+  changes, and a club with no billing email must keep a contact email (its emails go there). Whether a
+  club came in through the enquiry form, and so needs its "I agree" before it is Active, is its own
+  column (`from_enquiry`, migration 33), no longer read from `contact_email`, which can now be edited.
+  The old `/venue` and `/fulfilment` routes are gone.
 - **Tables:** Batches (10 a page), Disputed invoices (3) and the Change Log (3) scroll both ways in a
   focusable box, with page links and a Rows choice (3, 10, 25, 50, 100) in the address (`bp`/`bn`,
   `dp`/`dn`, `lp`/`ln`, `lq` for the search), so they work without the script. A batch's Disputed link

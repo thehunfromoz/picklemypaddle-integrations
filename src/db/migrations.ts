@@ -971,12 +971,18 @@ export const MIGRATIONS: readonly Migration[] = [
       );
       CREATE INDEX club_change_log_club_idx ON club_change_log (club_id, at DESC, id DESC);
 
+      -- The contact's details can now be edited (one details form), so whether a club came in through the
+      -- "Talk to us" form (and so must accept an agreement before it is Active) is kept as a fact of its own
+      -- rather than read from contact_email. Until now only the form ever set a contact email.
+      ALTER TABLE clubs ADD COLUMN from_enquiry boolean NOT NULL DEFAULT false;
+      UPDATE clubs SET from_enquiry = true WHERE contact_email IS NOT NULL;
+
       -- Backfill from what was kept. Earlier Method changes and status moves weren't recorded.
       INSERT INTO club_change_log (club_id, type, actor, details, at)
         SELECT id, 'lead_received', 'club', jsonb_strip_nulls(jsonb_build_object(
                  'suburb', suburb, 'postcode', venue_postcode, 'members', club_size, 'method', fulfilment_default,
                  'preferredTimes', preferred_times, 'message', lead_message)), created_at
-          FROM clubs WHERE contact_email IS NOT NULL;
+          FROM clubs WHERE from_enquiry;
       INSERT INTO club_change_log (club_id, type, actor, details, at)
         SELECT club_id, 'link_' || kind, CASE kind WHEN 'requested' THEN 'club' WHEN 'batch' THEN 'system' ELSE 'admin' END, '{}'::jsonb, at
           FROM club_link_events;

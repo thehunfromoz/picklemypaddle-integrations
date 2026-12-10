@@ -142,7 +142,8 @@ describe('AC2: one details form', () => {
     expect(body).toContain('value="Typed Suburb"');
     expect(body).toMatch(/<details class="action" id="details" open>/);
     expect(() => validateClubDetails({ name: 'X', billingName: 'Jo' }, 'lead', GUARD)).toThrow(/billing email/);
-    expect(validateClubDetails({ name: 'X' }, 'lead', GUARD).billing).toBeNull();
+    expect(validateClubDetails({ name: 'X', contactEmail: CONTACT.email }, 'lead', GUARD).billing).toBeNull();
+    expect(() => validateClubDetails({ name: 'X' }, 'lead', GUARD)).toThrow(/contact’s email, or the billing details/);
     for (const [change, message] of [
       [{ postcode: '2250' }, /venue suburb/],
       [{ suburb: 'Gosford', postcode: '22' }, /4 digits/],
@@ -152,8 +153,45 @@ describe('AC2: one details form', () => {
       [{ contactPhone: 'call me' }, /phone number/],
       [{ fulfilment: 'courier' }, /Choose local pickup/],
     ] as const) {
-      expect(() => validateClubDetails({ name: 'X', ...change }, 'lead', GUARD), JSON.stringify(change)).toThrow(message);
+      expect(() => validateClubDetails({ name: 'X', contactEmail: CONTACT.email, ...change }, 'lead', GUARD), JSON.stringify(change)).toThrow(message);
     }
+  });
+});
+
+describe('review of SCRUM-125: editing the contact never changes what a club is', () => {
+  it('a club from the enquiry form still needs its "I agree" to be Active, even with its contact email cleared', async () => {
+    const id = await lead();
+    const admin = await makeAdmin(t);
+    const billing = { billingName: 'Pat Payer', billingEmail: 'jo@test.picklemypaddle.com', billingAddress: '1 Court St' };
+    expect((await postClubDetails(admin, t.db, id, { ...billing, contactName: '', contactEmail: '', contactPhone: '' })).status).toBe(303);
+    expect(await findClub(t.db, id)).toMatchObject({ contactEmail: null, billingEmail: 'jo@test.picklemypaddle.com' });
+    await moveClub(t.db, id, 'inactive', t.clock.now);
+    expect(await setClubActive(t.db, id, true, t.clock.now)).toBe(false);
+    await expect(moveClub(t.db, id, 'active', t.clock.now)).rejects.toMatchObject({ code: 'agreement_needed' });
+  });
+
+  it('a club made in admin can still be reactivated after a contact email is added', async () => {
+    const c = await customer();
+    const admin = await makeAdmin(t, { emailAllowList: ['sam@test.picklemypaddle.com', 'jo@test.picklemypaddle.com'] });
+    expect((await postClubDetails(admin, t.db, c.id, { contactEmail: 'jo@test.picklemypaddle.com' })).status).toBe(303);
+    expect(await setClubActive(t.db, c.id, false, t.clock.now)).toBe(true);
+    expect(await setClubActive(t.db, c.id, true, t.clock.now)).toBe(true);
+  });
+
+  it('a lead keeps an email address: its contact email can\'t be cleared while it has no billing details', async () => {
+    const id = await lead();
+    const r = await postClubDetails(await makeAdmin(t), t.db, id, { contactEmail: '' });
+    expect(r.status).toBe(400);
+    expect(await r.text()).toContain('Give the contact’s email, or the billing details');
+    expect((await findClub(t.db, id))!.contactEmail).toBe(CONTACT.email);
+  });
+
+  it('a new search starts at the log\'s first page, keeping the other tables\' choices', async () => {
+    const c = await customer(1);
+    const html = await page(c.id, '?lp=2&bn=3');
+    const form = html.slice(html.indexOf('role="search"'), html.indexOf('</form>', html.indexOf('role="search"')));
+    expect(form).toContain('<input type="hidden" name="bn" value="3">');
+    expect(form).not.toContain('name="lp"');
   });
 });
 
@@ -166,7 +204,7 @@ describe('AC3 and AC4: the Batches and Disputed invoices tables', () => {
     expect(html).toContain('<div class="scroll" role="region" aria-label="Batches" tabindex="0" data-testid="batches-scroll">');
     expect(html).toContain('Page 1 of 2 · 12 rows');
     expect(html).toContain(`<a href="/admin/clubs/${c.id}?bp=2#batches">Next</a>`);
-    expect(html).toMatch(/<select name="bn" data-testid="batches-rows"><option value="3">3<\/option><option value="10" selected>10<\/option><option value="25">25<\/option><option value="50">50<\/option><option value="100">100<\/option><\/select>/);
+    expect(html).toMatch(/<select name="bn" aria-label="Batches: rows per page" data-testid="batches-rows"><option value="3">3<\/option><option value="10" selected>10<\/option><option value="25">25<\/option><option value="50">50<\/option><option value="100">100<\/option><\/select>/);
     expect(rows(await page(c.id, '?bp=2'))).toBe(2);
     html = await page(c.id, '?bn=3&bp=4&ln=10&lq=Club');
     expect(rows(html)).toBe(3);

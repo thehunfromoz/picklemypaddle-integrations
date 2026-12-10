@@ -84,6 +84,8 @@ export function validateClubDetails(form: DetailsForm, status: ClubStatus, guard
   const members = clean(form.memberCount);
   const memberCount = members ? (/^\d{1,6}$/.test(members) ? Number(members) : NaN) : null;
   if (memberCount !== null && !(memberCount >= 1 && memberCount <= MAX_MEMBERS)) throw new ClubError('bad_members', 'Rough size: a number of members, like 40, or leave it empty.');
+  // Emails, the agreement and HubSpot need an address: the billing email, or else the contact's.
+  if (!anyBilling && !contactEmail) throw new ClubError('no_email', 'Give the contact’s email, or the billing details: the club’s emails go there.');
   const f = clean(form.fulfilment);
   if (f !== '' && f !== 'local' && f !== 'postal') throw new ClubError('bad_fulfilment', 'Choose local pickup, post, or the default.');
   return {

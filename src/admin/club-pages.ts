@@ -281,7 +281,8 @@ function clubHref(clubId: string, q: ClubPageQuery, change: { table?: TableKey; 
 function keepFields(q: ClubPageQuery, except: TableKey | 'search'): Html {
   const out: Html[] = [];
   for (const k of Object.keys(PARAMS) as TableKey[]) {
-    if (q.page[k] !== 1 && k !== except) out.push(html`<input type="hidden" name="${PARAMS[k].page}" value="${String(q.page[k])}">`);
+    // A new search starts at the log's first page.
+    if (q.page[k] !== 1 && k !== except && !(except === 'search' && k === 'log')) out.push(html`<input type="hidden" name="${PARAMS[k].page}" value="${String(q.page[k])}">`);
     if (q.per[k] !== DEFAULT_PER_PAGE[k] && k !== except) out.push(html`<input type="hidden" name="${PARAMS[k].per}" value="${String(q.per[k])}">`);
   }
   if (q.search && except !== 'search') out.push(html`<input type="hidden" name="lq" value="${q.search}">`);
@@ -301,7 +302,7 @@ function pagedTable(clubId: string, q: ClubPageQuery, key: TableKey, label: stri
 <nav class="pager" aria-label="${label}: pages"><p class="small">Page ${shown.page} of ${shown.pages} · ${total} ${total === 1 ? 'row' : 'rows'}</p>
 ${shown.pages > 1 ? html`<ul>${shown.page > 1 ? pageLink(shown.page - 1, 'Previous') : ''}${numbers.map((n) => pageLink(n))}${shown.page < shown.pages ? pageLink(shown.page + 1, 'Next') : ''}</ul>` : ''}</nav>
 <form class="list-options" method="get" action="/admin/clubs/${clubId}#${ANCHORS[key]}">${keepFields(q, key)}
-  <label>Rows <select name="${PARAMS[key].per}" data-testid="${key}-rows">${PER_PAGE_CHOICES.map((n) => html`<option value="${n}"${n === q.per[key] ? ' selected' : ''}>${n}</option>`)}</select></label>
+  <label>Rows <select name="${PARAMS[key].per}" aria-label="${label}: rows per page" data-testid="${key}-rows">${PER_PAGE_CHOICES.map((n) => html`<option value="${n}"${n === q.per[key] ? ' selected' : ''}>${n}</option>`)}</select></label>
   <button type="submit" class="secondary">Show</button>
 </form>
 </div>`;

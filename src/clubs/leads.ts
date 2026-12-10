@@ -93,8 +93,8 @@ export async function createLead(
       const area = checkServiceArea({ suburb: input.suburb, postcode: input.postcode });
       const { rows } = await q.query<{ id: string }>(
         `INSERT INTO clubs (name, status, is_test, suburb, contact_name, contact_email, contact_phone, club_size, lead_message, preferred_times,
-                            venue_postcode, fulfilment_default, area_version, area_review, created_at, updated_at, last_activity_at)
-         VALUES ($1, 'lead', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14) RETURNING id`,
+                            venue_postcode, fulfilment_default, area_version, area_review, created_at, updated_at, last_activity_at, from_enquiry)
+         VALUES ($1, 'lead', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $14, true) RETURNING id`,
         [input.clubName, !opts.isProduction, input.suburb, input.contactName, input.contactEmail, input.contactPhone, input.memberCount, input.message, input.preferredTimes,
           input.postcode, area.inside ? 'local' : 'postal', SERVICE_AREA_VERSION, area.needsReview, opts.now],
       );

@@ -318,7 +318,7 @@ export async function createClub(db: Db, input: ClubInput, opts: { isProduction:
  * before agreements (it was made in admin, so it has no enquiry contact, or it already had batches).
  * A club that came in through the form becomes Active by recording its "I agree".
  */
-export const CUSTOMER_SQL = `(clubs.contact_email IS NULL OR EXISTS (SELECT 1 FROM club_agreements a WHERE a.club_id = clubs.id AND a.accepted_on IS NOT NULL)
+export const CUSTOMER_SQL = `(NOT clubs.from_enquiry OR EXISTS (SELECT 1 FROM club_agreements a WHERE a.club_id = clubs.id AND a.accepted_on IS NOT NULL)
   OR EXISTS (SELECT 1 FROM batches b WHERE b.club_id = clubs.id))`;
 
 /** Active or inactive (SCRUM-85 AC1). An inactive club keeps its batches; new ones can't be added. */
