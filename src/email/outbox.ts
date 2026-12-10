@@ -7,7 +7,8 @@
  *
  * Nothing secret is queued. Each email is rendered from the order as it is when the email goes
  * out, and an email that carries a status link mints a fresh token for that send (only its hash
- * is stored); if the send fails, that token is deleted again.
+ * is stored); if the send certainly failed (a render
+ * error or a refusal), that token is deleted again; after a timeout it is kept, as the email may have gone.
  *
  * Outside production, mail reaches only EMAIL_ALLOWLIST; anything else is recorded as
  * `suppressed` and never sent. Smoke-test orders queue nothing at all.
@@ -391,10 +392,14 @@ async function sendOne(deps: OutboxDeps, row: OutboxRow, now: Date): Promise<key
     log('email_sent', { ...ref, reference: order.reference, attempt: row.attempts });
     return 'sent';
   } catch (err) {
-    if (tokenId) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
     const code = err instanceof SendError ? err.code : `render:${(err as Error)?.name ?? 'error'}`;
     // A template that can't render won't render next time either.
     const permanent = err instanceof SendError ? err.permanent : true;
+    // SCRUM-99: delete the token only when the email certainly didn't go (a render error or a refusal).
+    // A temporary failure (a timeout, say) may still have been delivered, and the retry reuses the
+    // idempotency key, so the provider drops it: that delivered email's link must keep working. A kept
+    // token is harmless: only its hash is stored and it expires with the order's links.
+    if (tokenId && permanent) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
     if (permanent || row.attempts >= MAX_ATTEMPTS) {
       await settle(db, row.id, { state: 'failed', error: code }, now);
       logError('email_failed', err, { ...ref, reference: order.reference, code, attempt: row.attempts });
