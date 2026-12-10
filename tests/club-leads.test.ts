@@ -122,7 +122,7 @@ describe('POST /api/clubs/lead', () => {
     const row = (await t.db.query<Record<string, unknown>>('SELECT * FROM clubs')).rows[0]!;
     expect(JSON.stringify(row)).not.toMatch(/Court St|Sam Player|a@b\.com/);
     expect(row.billing_address).toBeNull();
-    const cols = (await t.db.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'clubs'`)).rows.map((r) => r.c);
+    const cols = (await t.db.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'clubs'`)).rows.map((r) => r.c);
     expect(cols.filter((c) => /member|player|street|address/.test(c))).toEqual(['billing_address']);
   });
 
