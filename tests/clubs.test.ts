@@ -441,7 +441,7 @@ describe('club batches: all-or-nothing, GST end to end, settings and email edge 
 
   it('holds no member details or discount codes for clubs: the tables have no such columns (the lead form’s rough club size is a number only)', async () => {
     await setup();
-    const cols = async (table: string) => (await t.db.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_name = $1`, [table])).rows.map((r) => r.c);
+    const cols = async (table: string) => (await t.db.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`, [table])).rows.map((r) => r.c);
     for (const table of ['clubs', 'batches']) {
       expect((await cols(table)).filter((c) => /member|player|discount|(^|_)code($|_)/.test(c)), table).toEqual([]);
     }
