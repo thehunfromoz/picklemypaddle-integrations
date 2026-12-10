@@ -952,6 +952,50 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 33,
+    name: 'club change log',
+    sql: `
+      -- SCRUM-125 (decided 10 Dec 2026): what happened to a club, newest first on its admin page. Each
+      -- entry has a type, a time, who made it (admin, the club, or the system) and its details as JSON.
+      -- Never a person's name, an email address or a phone number: those are logged as "changed" only.
+      -- Entries are never edited; a club's entries go with the club (a lead deleted after 12 months).
+      CREATE TABLE club_change_log (
+        id      bigserial PRIMARY KEY,
+        club_id uuid NOT NULL REFERENCES clubs (id) ON DELETE CASCADE,
+        type    text NOT NULL CHECK (type IN ('lead_received', 'club_details', 'method', 'status', 'meeting', 'agreement_sent', 'agreement_accepted',
+                                              'link_sent', 'link_replaced', 'link_requested', 'link_welcome', 'link_batch')),
+        actor   text NOT NULL CHECK (actor IN ('admin', 'club', 'system')),
+        details jsonb NOT NULL DEFAULT '{}'::jsonb,
+        at      timestamptz NOT NULL
+      );
+      CREATE INDEX club_change_log_club_idx ON club_change_log (club_id, at DESC, id DESC);
+
+      -- The contact's details can now be edited (one details form), so whether a club came in through the
+      -- "Talk to us" form (and so must accept an agreement before it is Active) is kept as a fact of its own
+      -- rather than read from contact_email. Until now only the form ever set a contact email.
+      ALTER TABLE clubs ADD COLUMN from_enquiry boolean NOT NULL DEFAULT false;
+      UPDATE clubs SET from_enquiry = true WHERE contact_email IS NOT NULL;
+
+      -- Backfill from what was kept. Earlier Method changes and status moves weren't recorded.
+      INSERT INTO club_change_log (club_id, type, actor, details, at)
+        SELECT id, 'lead_received', 'club', jsonb_strip_nulls(jsonb_build_object(
+                 'suburb', suburb, 'postcode', venue_postcode, 'members', club_size, 'method', fulfilment_default,
+                 'preferredTimes', preferred_times, 'message', lead_message)), created_at
+          FROM clubs WHERE from_enquiry;
+      INSERT INTO club_change_log (club_id, type, actor, details, at)
+        SELECT club_id, 'link_' || kind, CASE kind WHEN 'requested' THEN 'club' WHEN 'batch' THEN 'system' ELSE 'admin' END, '{}'::jsonb, at
+          FROM club_link_events;
+      INSERT INTO club_change_log (club_id, type, actor, details, at)
+        SELECT club_id, 'agreement_sent', 'admin', jsonb_build_object('version', version), sent_at FROM club_agreements;
+      INSERT INTO club_change_log (club_id, type, actor, details, at)
+        SELECT club_id, 'agreement_accepted', 'admin', jsonb_build_object('version', version, 'acceptedOn', accepted_on::text), accepted_recorded_at
+          FROM club_agreements WHERE accepted_on IS NOT NULL AND accepted_recorded_at IS NOT NULL;
+      INSERT INTO club_change_log (club_id, type, actor, details, at)
+        SELECT id, 'method', 'admin', jsonb_build_object('to', fulfilment_override, 'backfilled', true), fulfilment_override_at
+          FROM clubs WHERE fulfilment_override IS NOT NULL;
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

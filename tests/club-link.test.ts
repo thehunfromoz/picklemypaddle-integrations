@@ -243,7 +243,7 @@ describe('AC1: the link, its token and how it is sent', () => {
     expect(before).toContain('Club link');
     expect(before).toContain('Send club link');
     expect(before).toContain('Replace club link');
-    expect(before).toContain('No link sent yet.');
+    expect(before).not.toContain('Club link sent</td>');
     const r = await admin.post(`/admin/clubs/${club.id}/link/send`);
     expect(r.status).toBe(303);
     expect(r.headers.get('location')).toBe(`/admin/clubs/${club.id}?done=link_sent`);
@@ -251,8 +251,8 @@ describe('AC1: the link, its token and how it is sent', () => {
     expect((await admin.post(`/admin/clubs/${club.id}/link/replace`)).headers.get('location')).toBe(`/admin/clubs/${club.id}?done=link_replaced`);
     const after = await (await admin.get(`/admin/clubs/${club.id}?done=link_replaced`)).text();
     expect(after).toContain('every earlier club link has stopped working');
-    expect(after).toContain('Link sent from admin');
-    expect(after).toContain('Link replaced from admin');
+    // SCRUM-125: in the Club Change Log, newest first.
+    expect(after).toMatch(/<td>Club link replaced<\/td><td>Admin<\/td>[\s\S]*<td>Club link sent<\/td><td>Admin<\/td>/);
     expect((await linkEvents(t.db, club.id)).map((e) => e.kind)).toEqual(['replaced', 'sent']);
     const events = JSON.stringify((await t.db.query('SELECT * FROM club_link_events')).rows);
     expect(events).not.toContain('@');

@@ -3,9 +3,11 @@
  * in the "Club batch:" stages, linked to both. One CRM job per club syncs all of it, and it
  * recovers when HubSpot loses a record or a sync crashes before saving the IDs.
  */
+import { detailsFormOf, saveClubDetails } from '../src/clubs/details.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cancelBatch, createBatch, createClub, invoiceBatch, returnBatch, updateClub, type ClubInput } from '../src/clubs/clubs.js';
+import { cancelBatch, createBatch, createClub, invoiceBatch, returnBatch, type ClubInput } from '../src/clubs/clubs.js';
 import { recordClubPayment, recordClubRefund } from '../src/clubs/payments.js';
+import { createLead, validateLead } from '../src/clubs/leads.js';
 import { writeOffInvoiceLines } from '../src/clubs/write-offs.js';
 import { CLUB_STAGES, mapClub, mapOrder } from '../src/crm/crm.js';
 import { applySetup, HubSpotError, hubspotAdapter, hubspotClient, planSetup, portalIdOf } from '../src/crm/hubspot.js';
@@ -41,6 +43,17 @@ const clubRow = async (id: string) => (await t.db.query<{ crm_company_id: string
 const writes = () => hs.calls.filter((c) => c.method !== 'GET' && !c.path.endsWith('/search'));
 
 describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
+  it('SCRUM-125: a lead\'s enquiry message and preferred times go to its company, and hubspot-setup makes the two properties', async () => {
+    await setup();
+    expect(hs.properties.get('companies:pmp_club_enquiry_message')).toMatchObject({ label: 'Club enquiry message', fieldType: 'textarea' });
+    expect(hs.properties.get('companies:pmp_club_preferred_times')).toMatchObject({ label: 'Club preferred meeting times', fieldType: 'textarea' });
+    const v = validateLead({ clubName: 'Lead PC', suburb: 'Newtown', postcode: '2042', contactName: 'Jo', contactEmail: 'jo@test.picklemypaddle.com', memberCount: '40', message: 'Six courts.\nBusy Tuesdays.', preferredTimes: 'Weeknights' }, { isProduction: false, allowList: ['jo@test.picklemypaddle.com'] });
+    if (!v.ok) throw new Error('bad fixture');
+    await createLead(t.db, v.input, { isProduction: false, now: t.clock.now });
+    await processCrm(deps);
+    expect([...hs.companies.values()][0]!.properties).toMatchObject({ pmp_club_enquiry_message: 'Six courts.\nBusy Tuesdays.', pmp_club_preferred_times: 'Weeknights' });
+  });
+
   it('creates the company and contact, then a deal per batch that follows it from collected to paid', async () => {
     await setup();
     const club = await createClub(t.db, CLUB, { isProduction: false, now: t.clock.now });
@@ -48,7 +61,7 @@ describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
     expect(await processCrm(deps)).toMatchObject({ synced: 1 });
 
     const [companyId, company] = [...hs.companies][0]!;
-    expect(company.properties).toEqual({ name: '[TEST] Inner West PC', pmp_club_id: club.id, pmp_club_stage: 'Active', pmp_club_meeting: '', pmp_club_fulfilment: '', pmp_is_test: 'true' });
+    expect(company.properties).toEqual({ name: '[TEST] Inner West PC', pmp_club_id: club.id, pmp_club_stage: 'Active', pmp_club_meeting: '', pmp_club_fulfilment: '', pmp_club_enquiry_message: '', pmp_club_preferred_times: '', pmp_is_test: 'true' });
     const contact = hs.contacts.get('jo@test.picklemypaddle.com')!;
     expect(contact.properties).toEqual({ email: 'jo@test.picklemypaddle.com', firstname: 'Jo', lastname: 'Treasurer' });
     expect([...company.contacts]).toEqual([contact.id]);
@@ -112,7 +125,7 @@ describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
     await createBatch(t.db, { clubId: club.id, collectedOn: '2026-11-02', paddleCount: 3, notes: null, now: t.clock.now });
     await processCrm(deps);
     expect(hs.calls.filter((c) => c.method === 'DELETE')).toEqual([]); // a first sync removes nothing
-    await updateClub(t.db, club.id, { ...CLUB, billingName: 'Sam New', billingEmail: 'sam@test.picklemypaddle.com' }, t.clock.now);
+    await saveClubDetails(t.db, club.id, { ...detailsFormOf(club), billingName: 'Sam New', billingEmail: 'sam@test.picklemypaddle.com' }, { isProduction: false, allowList: ['sam@test.picklemypaddle.com', 'jo@test.picklemypaddle.com'] }, t.clock.now);
     await processCrm(deps);
     const sam = hs.contacts.get('sam@test.picklemypaddle.com')!;
     expect([...hs.companies.values()][0]!.contacts).toContain(sam.id);

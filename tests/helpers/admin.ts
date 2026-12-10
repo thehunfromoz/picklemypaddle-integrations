@@ -1,4 +1,7 @@
 /** The admin app (SCRUM-71/72) over a TestApp's database, with Tailscale identity headers faked. */
+import { findClub } from '../../src/clubs/clubs.js';
+import { detailsFormOf, type DetailsForm } from '../../src/clubs/details.js';
+import type { Queryable } from '../../src/db/db.js';
 import type { Context } from 'hono';
 import { createAdminApp } from '../../src/admin/app.js';
 import { csrfToken } from '../../src/admin/guard.js';
@@ -56,4 +59,15 @@ export async function makeAdmin(
         headers: { ...identity(), 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin', ...headers },
       }),
   };
+}
+
+/**
+ * SCRUM-125: posts the club page's one details form as the page would send it: the club's saved
+ * values, with `change` on top.
+ */
+export async function postClubDetails(admin: TestAdmin, db: Queryable, clubId: string, change: DetailsForm = {}): Promise<Response> {
+  const club = await findClub(db, clubId);
+  if (!club) throw new Error(`fixture: no club ${clubId}`);
+  const fields = Object.fromEntries(Object.entries({ ...detailsFormOf(club), ...change }).map(([k, v]) => [k, v ?? '']));
+  return admin.post(`/admin/clubs/${clubId}`, fields);
 }

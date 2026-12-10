@@ -73,7 +73,7 @@ export interface PropertyDef {
   name: string;
   label: string;
   type: 'string' | 'number' | 'bool' | 'date';
-  fieldType: 'text' | 'number' | 'booleancheckbox' | 'date';
+  fieldType: 'text' | 'textarea' | 'number' | 'booleancheckbox' | 'date';
   description: string;
   options?: { label: string; value: string; displayOrder: number }[];
 }
@@ -134,6 +134,9 @@ export const COMPANY_PROPERTIES: readonly PropertyDef[] = [
   { name: 'pmp_club_stage', label: 'Club stage', type: 'string', fieldType: 'text', description: 'Where the club is in the pipeline: Lead, Meeting arranged, Agreement sent, Active or Inactive. Set by the integrations service.' },
   { name: 'pmp_club_meeting', label: 'Club meeting', type: 'string', fieldType: 'text', description: 'The meeting arranged with the club: date, then time and length if set. Set by the integrations service.' },
   { name: 'pmp_club_fulfilment', label: 'Club pickup or post', type: 'string', fieldType: 'text', description: 'How the club\'s batches travel: local pickup and drop-off, or post. From the service area, or Attila\'s override. Set by the integrations service.' },
+  // SCRUM-125: the enquiry's own words, here rather than on the admin club page.
+  { name: 'pmp_club_enquiry_message', label: 'Club enquiry message', type: 'string', fieldType: 'textarea', description: 'What the club wrote in the "Talk to us about your club" form. Set by the integrations service.' },
+  { name: 'pmp_club_preferred_times', label: 'Club preferred meeting times', type: 'string', fieldType: 'textarea', description: 'When the club said it would like to meet, from the "Talk to us about your club" form. Set by the integrations service.' },
   {
     name: 'pmp_is_test',
     label: 'Test club',
@@ -299,7 +302,7 @@ export function hubspotAdapter(client: HubSpotClient): CrmAdapter & { stageIds(s
     return { id: created.id, isNew: true };
   }
 
-  const companyProperties = (c: CrmCompany) => ({ name: c.name, pmp_club_id: c.clubId, pmp_club_stage: c.stage, pmp_club_meeting: c.meeting, pmp_club_fulfilment: c.fulfilment, pmp_is_test: String(c.isTest) });
+  const companyProperties = (c: CrmCompany) => ({ name: c.name, pmp_club_id: c.clubId, pmp_club_stage: c.stage, pmp_club_meeting: c.meeting, pmp_club_fulfilment: c.fulfilment, pmp_club_enquiry_message: c.enquiryMessage, pmp_club_preferred_times: c.preferredTimes, pmp_is_test: String(c.isTest) });
   const batchDealProperties = (d: CrmBatchDeal, stageId: string) => ({
     dealname: d.name,
     amount: aud(d.amountCents),

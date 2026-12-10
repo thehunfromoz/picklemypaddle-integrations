@@ -11,6 +11,7 @@
  *  - Gate: pickups (SCRUM-96) can't be requested until the club has accepted a version:
  *    `requireAcceptedAgreement`.
  */
+import { logClubChange } from './change-log.js';
 import { FULFILMENT_LABELS, type Fulfilment } from './service-area.js';
 import type { Db, Queryable } from '../db/db.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
@@ -254,8 +255,11 @@ export async function sendAgreement(
       agreementId = String(ins[0]!.id);
     }
     await enqueueClubEmail(q, club.id, 'club_agreement', args.now, { agreementId });
+    // SCRUM-125: never the address it went to.
+    await logClubChange(q, club.id, 'agreement_sent', 'admin', resent ? { version: live.version, resent: true } : { version: live.version }, args.now);
     if (club.status === 'meeting') {
       await q.query(`UPDATE clubs SET status = 'agreement_sent', updated_at = $2, last_activity_at = $2 WHERE id = $1::uuid`, [club.id, args.now]);
+      await logClubChange(q, club.id, 'status', 'admin', { from: 'meeting', to: 'agreement_sent' }, args.now);
       await enqueueClubCrmSync(q, club.id, args.now);
     } else {
       await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [club.id, args.now]);
@@ -303,8 +307,11 @@ export async function recordAcceptance(
       'UPDATE club_agreements SET accepted_on = $2::date, accepted_by = $3, accepted_note = $4, accepted_recorded_at = $5 WHERE id = $1',
       [row.id, args.acceptedOn, acceptedBy, note || null, args.now],
     );
+    // SCRUM-125: never who replied or the note (they may name someone).
+    await logClubChange(q, args.clubId, 'agreement_accepted', 'admin', { version, acceptedOn: args.acceptedOn }, args.now);
     if (becomesActive) {
       await q.query(`UPDATE clubs SET status = 'active', updated_at = $2, last_activity_at = $2 WHERE id = $1::uuid`, [args.clubId, args.now]);
+      await logClubChange(q, args.clubId, 'status', 'admin', { from: 'agreement_sent', to: 'active' }, args.now);
       // SCRUM-95 (decided 7 Dec 2026): the welcome brings the club its private page's link.
       if ((await enqueueClubLinkEmails(q, args.clubId, args.now, 'welcome')) > 0) await logLinkEvent(q, args.clubId, 'welcome', args.now);
     } else await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [args.clubId, args.now]);

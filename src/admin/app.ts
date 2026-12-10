@@ -62,15 +62,17 @@ import { ADMIN_JS } from './script.js';
 import { pickupPage, pickupsPage } from './pickup-pages.js';
 import { confirmArrival, rejectPostedBox } from '../clubs/posted.js';
 import { acceptPickup, cancelPickup, collectPickup, findPickup, hasOverdueInvoice, openPickups, pickupsOfClub, rejectPickup } from '../clubs/pickups.js';
-import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, type ClubsPageExtras } from './club-pages.js';
+import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, parseClubPageQuery, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
-import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
-import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
+import { linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
+import { moveClub, setMeeting } from '../clubs/leads.js';
+import { DETAIL_FIELDS, saveClubDetails, type DetailsForm } from '../clubs/details.js';
+import { clubChangeLog } from '../clubs/change-log.js';
 import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, markRefundsOwedAgain, parseRefundIds, recordClubRefund, refundQuestionCents, refundsOfInvoice, undecidedRefundIds } from '../clubs/payments.js';
 import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffCapacity, writeOffInvoiceLines, writeOffsOfInvoice, writeOffSuggestion } from '../clubs/write-offs.js';
 import {
-  batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
+  batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, validateClub,
   type Club, type ClubInput,
 } from '../clubs/clubs.js';
 
@@ -138,9 +140,8 @@ const DONE: Record<string, string> = {
   link_sent: 'The club link is queued: its email goes out within a minute.',
   link_replaced: 'Replaced: every earlier club link has stopped working, and the new one is queued to the club’s contacts.',
   meeting_saved: 'Meeting saved.',
-  fulfilment_saved: 'Saved how this club’s batches travel.',
-  venue_saved: 'Saved the venue. The pickup-or-post default was worked out again.',
-  venue_saved_override: 'Saved the venue. The pickup-or-post default was worked out again, but this club has your own override, which still applies: set Method to “Use the service area’s default” to follow the new venue.',
+  club_saved_venue: 'Club details saved. The venue changed, so the pickup-or-post default was worked out again.',
+  club_saved_override: 'Club details saved. The venue changed, so the pickup-or-post default was worked out again, but this club has your own override, which still applies: set Method to “Use the service area’s default” to follow the new venue.',
   club_inactive: 'The club is now inactive.',
   club_active: 'The club is active again.',
   batch_created: 'Batch recorded.',
@@ -567,8 +568,21 @@ export function createAdminApp(deps: AdminDeps) {
     abn: field(body, 'abn') ?? null,
     notes: field(body, 'notes') ?? null,
   });
-  const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: Partial<Club>) =>
-    c.html(clubPage(ctx(c), club, await listBatches(deps.db, { clubId: club.id }), sydneyDate(now()), flash, form, await clubCrmSync(deps.db, club.id), await agreementsOfClub(deps.db, club.id), liveAgreement(deps.isProduction), await linkEvents(deps.db, club.id), await pickupsOfClub(deps.db, club.id), await disputedInvoices(deps.db, { clubId: club.id })), status);
+  const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: DetailsForm) =>
+    c.html(
+      clubPage(ctx(c), club, {
+        batches: await listBatches(deps.db, { clubId: club.id }),
+        today: sydneyDate(now()),
+        sync: await clubCrmSync(deps.db, club.id),
+        agreements: await agreementsOfClub(deps.db, club.id),
+        live: liveAgreement(deps.isProduction),
+        pickups: await pickupsOfClub(deps.db, club.id),
+        disputed: await disputedInvoices(deps.db, { clubId: club.id }),
+        log: await clubChangeLog(deps.db, club.id),
+        query: parseClubPageQuery((name) => c.req.query(name)),
+      }, flash, form),
+      status,
+    );
   const seller = deps.seller ?? DEFAULT_SELLER;
 
   const clubsExtras = async (): Promise<ClubsPageExtras> => ({
@@ -672,14 +686,18 @@ export function createAdminApp(deps: AdminDeps) {
   app.post('/admin/clubs/:id', async (c) => {
     const club = await findClub(deps.db, c.req.param('id'));
     if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
-    const raw = clubForm(await c.req.parseBody());
+    // SCRUM-125: one form for the details, contact, venue, size and Method.
+    const body = await c.req.parseBody();
+    const form: DetailsForm = Object.fromEntries(DETAIL_FIELDS.map((k) => [k, field(body, k) ?? null]));
     try {
-      await updateClub(deps.db, club.id, validateClub(raw, { isProduction: deps.isProduction, allowList: deps.emailAllowList }), now());
+      const saved = await saveClubDetails(deps.db, club.id, form, { isProduction: deps.isProduction, allowList: deps.emailAllowList }, now());
+      if (!saved) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
       log('admin_club_saved', { club: club.id });
-      return c.redirect(`/admin/clubs/${club.id}?done=club_saved`, 303);
+      const done = saved.venueChanged ? (saved.overridden ? 'club_saved_override' : 'club_saved_venue') : 'club_saved';
+      return c.redirect(`/admin/clubs/${club.id}?done=${done}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, raw as Partial<Club>);
+      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, form);
     }
   });
   app.post('/admin/clubs/:id/active', async (c) => {
@@ -712,35 +730,6 @@ export function createAdminApp(deps: AdminDeps) {
       const body = await c.req.parseBody();
       await setMeeting(deps.db, club.id, { meetingOn: field(body, 'meetingOn') ?? '', meetingTime: field(body, 'meetingTime') ?? '', meetingMinutes: field(body, 'meetingMinutes') ?? '' }, now());
       return c.redirect(`/admin/clubs/${club.id}?done=meeting_saved`, 303);
-    } catch (err) {
-      if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
-    }
-  });
-  app.post('/admin/clubs/:id/fulfilment', async (c) => {
-    const club = await findClub(deps.db, c.req.param('id'));
-    if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
-    try {
-      const value = field(await c.req.parseBody(), 'fulfilment') ?? '';
-      await setFulfilmentOverride(deps.db, club.id, value, now());
-      log('admin_club_fulfilment', { club: club.id, override: value || 'default' });
-      return c.redirect(`/admin/clubs/${club.id}?done=fulfilment_saved`, 303);
-    } catch (err) {
-      if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
-    }
-  });
-  app.post('/admin/clubs/:id/venue', async (c) => {
-    const club = await findClub(deps.db, c.req.param('id'));
-    if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
-    try {
-      const body = await c.req.parseBody();
-      await setVenue(deps.db, club.id, { suburb: field(body, 'suburb') ?? '', postcode: field(body, 'postcode') ?? '' }, now());
-      log('admin_club_venue', { club: club.id });
-      // The override wins over the default (SCRUM-102): say so, so a changed venue that "did nothing" is explained.
-      const saved = await findClub(deps.db, club.id);
-      const overridden = !!saved?.fulfilmentOverride && saved.fulfilmentOverride !== (saved.fulfilmentDefault ?? '');
-      return c.redirect(`/admin/clubs/${club.id}?done=${overridden ? 'venue_saved_override' : 'venue_saved'}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);

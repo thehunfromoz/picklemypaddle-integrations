@@ -348,12 +348,12 @@ describe('AC9 and AC10: "Email me my club link" counters', () => {
   });
 });
 
-describe('Link history heading on the club page', () => {
-  it('the club link\'s events sit under "Link history"', async () => {
+describe('the club link\'s events on the club page', () => {
+  it('SCRUM-125: are in the Club Change Log, not a Link history of their own', async () => {
     const c = await club('Inner West PC');
     await sendClubLink(t.db, c.id, { replace: false, now: t.clock.now });
     const html = await (await (await makeAdmin(t)).get(`/admin/clubs/${c.id}`)).text();
-    expect(html).toContain('<h3>Link history</h3>');
-    expect(html).toContain('Link sent from admin');
+    expect(html).not.toContain('Link history');
+    expect(html).toMatch(/<td>Club link sent<\/td><td>Admin<\/td><td><code>\{\}<\/code><\/td>/);
   });
 });

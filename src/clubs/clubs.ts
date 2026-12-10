@@ -23,6 +23,7 @@ import { returnPostageCase } from './return-postage.js';
 import { backInPostBy, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { isValidAbn } from '../pricing/terms.js';
+import { logClubChange } from './change-log.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 import { type BatchStatus, type ClubStatus } from './model.js';
@@ -301,25 +302,10 @@ export async function createClub(db: Db, input: ClubInput, opts: { isProduction:
          VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $8) RETURNING ${CLUB_COLUMNS}`,
         [input.name, input.billingName, input.billingEmail, input.billingAddress, input.abn, input.notes, !opts.isProduction, opts.now],
       );
+      // SCRUM-125: the club's name only; billing contact details are never logged.
+      await logClubChange(q, rows[0]!.id, 'club_details', 'admin', { added: true, name: input.name }, opts.now);
       await enqueueClubCrmSync(q, rows[0]!.id, opts.now);
       return toClub(rows[0]!);
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) throw new ClubError('duplicate_name', 'There’s already a club with that name.');
-    throw err;
-  }
-}
-
-export async function updateClub(db: Db, id: string, input: ClubInput, now: Date): Promise<Club | null> {
-  try {
-    return await db.tx(async (q) => {
-      const { rows } = await q.query<ClubRow>(
-        `UPDATE clubs SET name = $2, billing_name = $3, billing_email = $4, billing_address = $5, abn = $6, notes = $7, updated_at = $8, last_activity_at = $8
-          WHERE id = $1 RETURNING ${CLUB_COLUMNS}`,
-        [id, input.name, input.billingName, input.billingEmail, input.billingAddress, input.abn, input.notes, now],
-      );
-      if (rows[0]) await enqueueClubCrmSync(q, id, now);
-      return rows[0] ? toClub(rows[0]) : null;
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new ClubError('duplicate_name', 'There’s already a club with that name.');
@@ -332,19 +318,26 @@ export async function updateClub(db: Db, id: string, input: ClubInput, now: Date
  * before agreements (it was made in admin, so it has no enquiry contact, or it already had batches).
  * A club that came in through the form becomes Active by recording its "I agree".
  */
-export const CUSTOMER_SQL = `(clubs.contact_email IS NULL OR EXISTS (SELECT 1 FROM club_agreements a WHERE a.club_id = clubs.id AND a.accepted_on IS NOT NULL)
+export const CUSTOMER_SQL = `(NOT clubs.from_enquiry OR EXISTS (SELECT 1 FROM club_agreements a WHERE a.club_id = clubs.id AND a.accepted_on IS NOT NULL)
   OR EXISTS (SELECT 1 FROM batches b WHERE b.club_id = clubs.id))`;
 
 /** Active or inactive (SCRUM-85 AC1). An inactive club keeps its batches; new ones can't be added. */
-export async function setClubActive(db: Queryable, id: string, active: boolean, now: Date): Promise<boolean> {
-  // Reactivating needs the billing details (a lead that never had any can't become Active this way).
-  const { rows } = await db.query(
-    `UPDATE clubs SET status = $2, updated_at = $3, last_activity_at = $3
-      WHERE id = $1 AND status IN ('active', 'inactive')
-        AND ($2 = 'inactive' OR (billing_name IS NOT NULL AND billing_email IS NOT NULL AND billing_address IS NOT NULL AND ${CUSTOMER_SQL})) RETURNING id`,
-    [id, active ? 'active' : 'inactive', now],
-  );
-  return rows.length === 1;
+export async function setClubActive(db: Db, id: string, active: boolean, now: Date): Promise<boolean> {
+  const to = active ? 'active' : 'inactive';
+  return db.tx(async (q) => {
+    const { rows: was } = await q.query<{ status: ClubStatus }>('SELECT status FROM clubs WHERE id = $1 FOR UPDATE', [id]);
+    if (!was[0]) return false;
+    // Reactivating needs the billing details (a lead that never had any can't become Active this way).
+    const { rows } = await q.query(
+      `UPDATE clubs SET status = $2, updated_at = $3, last_activity_at = $3
+        WHERE id = $1 AND status IN ('active', 'inactive')
+          AND ($2 = 'inactive' OR (billing_name IS NOT NULL AND billing_email IS NOT NULL AND billing_address IS NOT NULL AND ${CUSTOMER_SQL})) RETURNING id`,
+      [id, to, now],
+    );
+    if (rows.length !== 1) return false;
+    if (was[0].status !== to) await logClubChange(q, id, 'status', 'admin', { from: was[0].status, to }, now);
+    return true;
+  });
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

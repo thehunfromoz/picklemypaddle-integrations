@@ -7,7 +7,7 @@ import { cancelBatch, ClubError, cleanTracking, createBatch, createClub, findBat
 import { recordClubPayment } from '../src/clubs/payments.js';
 import { quotePostage } from '../src/pricing/postage.js';
 import { DEFAULT_SELLER } from '../src/documents/documents.js';
-import { makeAdmin } from './helpers/admin.js';
+import { makeAdmin, postClubDetails } from './helpers/admin.js';
 import { makeApp, SITE, type TestApp } from './helpers/app.js';
 import { processOutbox } from '../src/email/outbox.js';
 import type { EmailMessage } from '../src/email/sender.js';
@@ -216,12 +216,12 @@ describe('pickup or post in the admin (SCRUM-102)', () => {
     expect(page).toContain('<strong>Post</strong> (from the service area)');
     expect(page).toContain('list 2026-11-10');
     expect(page).toMatch(/<option value="post" selected>/); // the batch form starts on post
-    expect((await admin.post(`/admin/clubs/${id}/fulfilment`, { fulfilment: 'local' })).status).toBe(303);
+    expect((await postClubDetails(admin, t.db, id, { fulfilment: 'local' })).status).toBe(303);
     page = await (await admin.get(`/admin/clubs/${id}`)).text();
     expect(page).toContain('<strong>Local pickup and drop-off</strong> (your override');
     expect(page).toMatch(/<option value="pickup" selected>/);
-    expect((await admin.post(`/admin/clubs/${id}/fulfilment`, { fulfilment: 'courier' })).status).toBe(400);
-    expect((await admin.post(`/admin/clubs/${id}/fulfilment`, { fulfilment: '' })).status).toBe(303);
+    expect((await postClubDetails(admin, t.db, id, { fulfilment: 'courier' })).status).toBe(400);
+    expect((await postClubDetails(admin, t.db, id, { fulfilment: '' })).status).toBe(303);
     expect(await (await admin.get(`/admin/clubs/${id}`)).text()).toContain('<strong>Post</strong> (from the service area)');
   });
 
@@ -261,11 +261,11 @@ describe('the club’s postcode for the postage allowance (11 Nov 2026 UAT: a cl
     const page = await (await admin.get(`/admin/clubs/${c.id}`)).text();
     expect(page).toContain('invoices use the 2250 at the end of the billing address');
     expect(page).toContain('name="postcode"');
-    const bad = await admin.post(`/admin/clubs/${c.id}/venue`, { suburb: 'Hornsby', postcode: '20 77' });
+    const bad = await postClubDetails(admin, t.db, c.id, { suburb: 'Hornsby', postcode: '20 77' });
     expect(bad.status).toBe(400);
     expect(await bad.text()).toContain('The postcode is 4 digits');
-    const ok = await admin.post(`/admin/clubs/${c.id}/venue`, { suburb: 'Hornsby', postcode: '2077' });
-    expect(ok.headers.get('location')).toContain('done=venue_saved');
+    const ok = await postClubDetails(admin, t.db, c.id, { suburb: 'Hornsby', postcode: '2077' });
+    expect(ok.headers.get('location')).toContain('done=club_saved_venue');
     const after = (await t.db.query<{ suburb: string; venue_postcode: string; fulfilment_default: string }>(`SELECT suburb, venue_postcode, fulfilment_default FROM clubs WHERE id = $1`, [c.id])).rows[0]!;
     expect(after).toMatchObject({ suburb: 'Hornsby', venue_postcode: '2077', fulfilment_default: 'local' });
     const b = await createBatch(t.db, { clubId: c.id, collectedOn: today(), paddleCount: 6, notes: null, now: t.clock.now, method: 'post' });
@@ -273,13 +273,14 @@ describe('the club’s postcode for the postage allowance (11 Nov 2026 UAT: a cl
     if (!quote.ok) throw new Error('fixture: no quote');
     expect((await invoiceBatch(deps(), { reference: b.reference, unchangedCount: 0 })).postageAllowanceCents).toBe(quote.postageCents);
     // An override of Attila's still wins over the new default, and the page says so (SCRUM-102 UAT 11 Nov).
-    await admin.post(`/admin/clubs/${c.id}/fulfilment`, { fulfilment: 'postal' });
-    const kept = await admin.post(`/admin/clubs/${c.id}/venue`, { suburb: 'Hornsby', postcode: '2077' });
-    expect(kept.headers.get('location')).toContain('done=venue_saved_override');
-    const note = await (await admin.get(`/admin/clubs/${c.id}?done=venue_saved_override`)).text();
+    await postClubDetails(admin, t.db, c.id, { fulfilment: 'postal', suburb: 'Hornsby', postcode: '2078' });
+    const kept = await postClubDetails(admin, t.db, c.id, { suburb: 'Hornsby', postcode: '2077' });
+    expect(kept.headers.get('location')).toContain('done=club_saved_override');
+    // The same values again: nothing about the venue to say.
+    expect((await postClubDetails(admin, t.db, c.id)).headers.get('location')).toContain('done=club_saved');
+    const note = await (await admin.get(`/admin/clubs/${c.id}?done=club_saved_override`)).text();
     expect(note).toContain('has your own override, which still applies');
-    await admin.post(`/admin/clubs/${c.id}/fulfilment`, { fulfilment: '' });
-    const outside = await admin.post(`/admin/clubs/${c.id}/venue`, { suburb: 'Gosford', postcode: '2250' });
+    const outside = await postClubDetails(admin, t.db, c.id, { fulfilment: '', suburb: 'Gosford', postcode: '2250' });
     expect(outside.status).toBe(303);
     expect((await t.db.query<{ fulfilment_default: string }>(`SELECT fulfilment_default FROM clubs WHERE id = $1`, [c.id])).rows[0]!.fulfilment_default).toBe('postal');
   });

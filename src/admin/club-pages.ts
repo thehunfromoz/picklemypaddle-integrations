@@ -19,6 +19,9 @@ import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 import { pickupRows } from './pickup-pages.js';
 import type { PickupRequest } from '../clubs/pickups.js';
+import { ACTOR_LABELS, CHANGE_TYPE_LABELS, detailsLine, matchesLogSearch, MAX_LOG_SEARCH, type ChangeEntry } from '../clubs/change-log.js';
+import { detailsFormOf, type DetailsForm } from '../clubs/details.js';
+import { pageOf } from './order-list.js';
 import { MAX_WRITE_OFF_REASON, type DisputedInvoice, type InvoiceLineStanding, type WriteOff } from '../clubs/write-offs.js';
 
 const csrfField = (ctx: PageContext) => html`<input type="hidden" name="_csrf" value="${ctx.admin.csrf}">`;
@@ -77,7 +80,7 @@ function batchRows(batches: Batch[], withClub: boolean, today: string): Html {
     }<td>${calendarDay(b.collectedOn)}</td><td class="num">${b.paddleCount}</td><td>${batchBadge(b)}${overdueBadge(b, today)}</td><td>${
       i
         ? html`<a href="/admin/documents/${i.number}">${i.number}</a>${
-            i.writtenOffCents > 0 ? html` <a class="badge due" href="${withClub ? `/admin/clubs/${b.clubId}` : ''}#${disputedAnchor(i.number)}">Disputed</a>` : ''
+            i.writtenOffCents > 0 ? html` <a class="badge due" href="/admin/clubs/${b.clubId}?inv=${i.number}#${disputedAnchor(i.number)}">Disputed</a>` : ''
           }`
         : '—'
     }</td><td class="num">${i ? dollars(i.totalCents) : '—'}</td><td class="num">${amount(i?.writtenOffCents)}</td><td class="num">${i ? dollars(i.chargedCents) : '—'}</td><td class="num">${
@@ -99,6 +102,8 @@ export interface ClubsPageExtras {
 
 const isCustomer = (c: Club) => c.status === 'active' || c.status === 'inactive';
 const isPipeline = (c: Club) => c.status === 'lead' || c.status === 'meeting';
+/** On its way in: the club page shows the Pipeline (SCRUM-125). */
+const isOpenLead = (c: Club) => c.status === 'lead' || c.status === 'meeting' || c.status === 'agreement_sent';
 
 function agreementCells(c: Club, st: AgreementStanding | undefined): Html {
   const accepted = st?.accepted ? html`${st.accepted.label} <span class="small">recorded ${calendarDay(st.accepted.acceptedOn)}</span>` : html`<span class="small">None</span>`;
@@ -227,53 +232,131 @@ const FORWARD: Partial<Record<ClubStatus, ClubStatus>> = { lead: 'meeting', meet
 const moveLabel = (from: ClubStatus, to: ClubStatus): string =>
   to === 'inactive' ? 'Not going ahead (Inactive)' : from === 'inactive' ? 'Reopen as a lead' : FORWARD[from] === to ? `Move to ${STATUS_LABELS[to]}` : `Back to ${STATUS_LABELS[to]}`;
 
-/** How the club's batches travel (SCRUM-102): the service area's default, and the admin's override. */
-function fulfilmentSection(ctx: PageContext, club: Club): Html {
-  const eff = effectiveFulfilment(club);
-  return html`<h2>Pickup or post</h2>
-<p>Now: <strong>${eff ? FULFILMENT_LABELS[eff] : 'not set'}</strong>${club.fulfilmentOverride ? html` (your override${club.fulfilmentOverrideAt ? `, ${calendarDay(sydneyDate(club.fulfilmentOverrideAt))}` : ''})` : club.fulfilmentDefault ? ' (from the service area)' : ''}.</p>
-${club.fulfilmentDefault ? html`<p class="small">The service area (list ${club.areaVersion ?? '—'}) gave ${FULFILMENT_LABELS[club.fulfilmentDefault]} for ${club.suburb ?? '—'} ${club.venuePostcode ?? ''}.</p>` : html`<p class="small">This club has no venue on file, so the service area hasn’t been used. Choose below.</p>`}
-${club.areaReview ? html`<p class="flash error" role="note">The suburb is on our list but with a different postcode. Several NSW suburb names exist in more than one place: check the venue.</p>` : ''}
-<form method="post" action="/admin/clubs/${club.id}/fulfilment" class="inline">
-  ${csrfField(ctx)}
-  <label>Method
-    <select name="fulfilment">
-      <option value=""${club.fulfilmentOverride ? '' : html` selected`}>Use the service area’s default</option>
-      <option value="local"${club.fulfilmentOverride === 'local' ? html` selected` : ''}>Local pickup and drop-off</option>
-      <option value="postal"${club.fulfilmentOverride === 'postal' ? html` selected` : ''}>Post</option>
-    </select>
-  </label>
-  <button type="submit" class="secondary">Save</button>
-</form>
-<h3>Venue</h3>
-<p class="small">Where the club plays. It sets the default above and the standard postage on a posted batch’s invoice.${!club.venuePostcode && postcodeFromAddress(club.billingAddress) ? ` No venue postcode is saved, so invoices use the ${postcodeFromAddress(club.billingAddress)} at the end of the billing address.` : ''}</p>
-<form method="post" action="/admin/clubs/${club.id}/venue" class="inline">
-  ${csrfField(ctx)}
-  <label>Venue suburb<input name="suburb" required maxlength="100" value="${club.suburb ?? ''}"></label>
-  <label>Postcode<input name="postcode" required inputmode="numeric" pattern="\\d{4}" maxlength="4" value="${club.venuePostcode ?? postcodeFromAddress(club.billingAddress) ?? ''}"></label>
-  <button type="submit" class="secondary">Save venue</button>
-</form>`;
+/** SCRUM-125: the page's tables are paged and scroll both ways; this is what the address asks to see. */
+export const PER_PAGE_CHOICES = [3, 10, 25, 50, 100] as const;
+export const DEFAULT_PER_PAGE = { batches: 10, disputed: 3, log: 3 } as const;
+type TableKey = keyof typeof DEFAULT_PER_PAGE;
+const PARAMS: Record<TableKey, { page: string; per: string }> = { batches: { page: 'bp', per: 'bn' }, disputed: { page: 'dp', per: 'dn' }, log: { page: 'lp', per: 'ln' } };
+const ANCHORS: Record<TableKey, string> = { batches: 'batches', disputed: 'disputed', log: 'change-log' };
+
+export interface ClubPageQuery {
+  page: Record<TableKey, number>;
+  per: Record<TableKey, number>;
+  /** The Change Log's search. */
+  search: string;
+  /** A disputed invoice to show (its page, opened): the Disputed links from the batch rows. */
+  invoice: string | null;
 }
 
-/** A lead's details, its meeting date and the moves along the pipeline (SCRUM-93). */
-function pipelineSection(ctx: PageContext, club: Club): Html | string {
-  const open = club.status === 'lead' || club.status === 'meeting' || club.status === 'agreement_sent';
-  const moves = MOVES[club.status].filter((s) => !(isCustomer(club) && s === 'active'));
-  const asked = club.suburb || club.contactName || club.leadMessage || club.memberCount !== null;
-  return html`${
-    asked
-      ? html`<h2>The enquiry</h2><dl class="facts">
-  <dt>Contact</dt><dd>${club.contactName ?? '—'}${club.contactEmail ? html`, <a href="mailto:${club.contactEmail}">${club.contactEmail}</a>` : ''}${club.contactPhone ? `, ${club.contactPhone}` : ''}</dd>
-  <dt>Venue suburb</dt><dd>${club.suburb ?? '—'}${club.venuePostcode ? ` ${club.venuePostcode}` : ''}</dd>
-  <dt>Rough size</dt><dd>${club.memberCount !== null ? `about ${club.memberCount} members play` : '—'}</dd>
-  <dt>Preferred times</dt><dd>${club.preferredTimes ?? '—'}</dd>
-  <dt>Message</dt><dd>${club.leadMessage ?? '—'}</dd>
-</dl>`
-      : ''
+export function parseClubPageQuery(get: (name: string) => string | undefined): ClubPageQuery {
+  const num = (v: string | undefined) => (v && /^\d{1,5}$/.test(v) ? Number(v) : NaN);
+  const page = {} as Record<TableKey, number>;
+  const per = {} as Record<TableKey, number>;
+  for (const k of Object.keys(PARAMS) as TableKey[]) {
+    const p = num(get(PARAMS[k].page));
+    page[k] = p >= 1 ? p : 1;
+    const n = num(get(PARAMS[k].per));
+    per[k] = (PER_PAGE_CHOICES as readonly number[]).includes(n) ? n : DEFAULT_PER_PAGE[k];
   }
-${
-  open
-    ? html`<h2>Pipeline</h2>
+  const inv = get('inv') ?? '';
+  return { page, per, search: (get('lq') ?? '').trim().slice(0, MAX_LOG_SEARCH), invoice: /^PMP-INV-\d{1,10}$/.test(inv) ? inv : null };
+}
+
+/** The address of this club's page with some of the query changed, at one of its tables. */
+function clubHref(clubId: string, q: ClubPageQuery, change: { table?: TableKey; page?: number; per?: number; search?: string } = {}): string {
+  const p = new URLSearchParams();
+  for (const k of Object.keys(PARAMS) as TableKey[]) {
+    const pg = change.table === k && change.page !== undefined ? change.page : change.table === k && change.per !== undefined ? 1 : q.page[k];
+    const per = change.table === k && change.per !== undefined ? change.per : q.per[k];
+    if (pg !== 1) p.set(PARAMS[k].page, String(pg));
+    if (per !== DEFAULT_PER_PAGE[k]) p.set(PARAMS[k].per, String(per));
+  }
+  const search = change.search ?? q.search;
+  if (search) p.set('lq', search);
+  const s = p.toString();
+  return `/admin/clubs/${clubId}${s ? `?${s}` : ''}${change.table ? `#${ANCHORS[change.table]}` : ''}`;
+}
+
+/** The hidden fields that keep the rest of the query when one table's form is sent. */
+function keepFields(q: ClubPageQuery, except: TableKey | 'search'): Html {
+  const out: Html[] = [];
+  for (const k of Object.keys(PARAMS) as TableKey[]) {
+    // A new search starts at the log's first page.
+    if (q.page[k] !== 1 && k !== except && !(except === 'search' && k === 'log')) out.push(html`<input type="hidden" name="${PARAMS[k].page}" value="${String(q.page[k])}">`);
+    if (q.per[k] !== DEFAULT_PER_PAGE[k] && k !== except) out.push(html`<input type="hidden" name="${PARAMS[k].per}" value="${String(q.per[k])}">`);
+  }
+  if (q.search && except !== 'search') out.push(html`<input type="hidden" name="lq" value="${q.search}">`);
+  return html`${out}`;
+}
+
+/**
+ * A table in a box that scrolls both ways (focusable, so a keyboard can scroll it too), its pager and
+ * how many rows a page shows: plain links and a GET form, so it works without the script.
+ */
+function pagedTable(clubId: string, q: ClubPageQuery, key: TableKey, label: string, table: Html, shown: { page: number; pages: number }, total: number): Html {
+  const pageLink = (n: number, text: string = String(n)) =>
+    n === shown.page ? html`<li><span aria-current="page">${text}</span></li>` : html`<li><a href="${clubHref(clubId, q, { table: key, page: n })}">${text}</a></li>`;
+  const numbers = Array.from({ length: shown.pages }, (_, i) => i + 1).filter((n) => shown.pages <= 9 || n === 1 || n === shown.pages || Math.abs(n - shown.page) <= 2);
+  return html`<div class="scroll" role="region" aria-label="${label}" tabindex="0" data-testid="${key}-scroll">${table}</div>
+<div class="table-foot">
+<nav class="pager" aria-label="${label}: pages"><p class="small">Page ${shown.page} of ${shown.pages} · ${total} ${total === 1 ? 'row' : 'rows'}</p>
+${shown.pages > 1 ? html`<ul>${shown.page > 1 ? pageLink(shown.page - 1, 'Previous') : ''}${numbers.map((n) => pageLink(n))}${shown.page < shown.pages ? pageLink(shown.page + 1, 'Next') : ''}</ul>` : ''}</nav>
+<form class="list-options" method="get" action="/admin/clubs/${clubId}#${ANCHORS[key]}">${keepFields(q, key)}
+  <label>Rows <select name="${PARAMS[key].per}" aria-label="${label}: rows per page" data-testid="${key}-rows">${PER_PAGE_CHOICES.map((n) => html`<option value="${n}"${n === q.per[key] ? ' selected' : ''}>${n}</option>`)}</select></label>
+  <button type="submit" class="secondary">Show</button>
+</form>
+</div>`;
+}
+
+/** SCRUM-125: the details, contact, venue, size and Method, in one form with one Save. */
+function detailsForm(ctx: PageContext, club: Club, form: DetailsForm | undefined): Html {
+  const v = form ?? detailsFormOf(club);
+  const billingNeeded = isCustomer(club);
+  const eff = effectiveFulfilment(club);
+  const req = billingNeeded ? html` required` : '';
+  return html`<details class="action" id="details"${form ? html` open` : ''}><summary>Edit the club’s details</summary>
+<form method="post" action="/admin/clubs/${club.id}" data-testid="club-details">
+  ${csrfField(ctx)}
+  <label>Club name<input name="name" required maxlength="120" value="${v.name ?? ''}"></label>
+  <fieldset><legend>Billing${billingNeeded ? '' : ' (needed before the club becomes Active; leave all three empty until then)'}</legend>
+  <label>Billing contact’s name<input name="billingName"${req} maxlength="120" value="${v.billingName ?? ''}" autocomplete="off"></label>
+  <label>Billing email (invoices go here)<input type="email" name="billingEmail"${req} maxlength="254" value="${v.billingEmail ?? ''}" autocomplete="off"></label>
+  <label>Billing address<textarea name="billingAddress"${req} maxlength="400" rows="3">${v.billingAddress ?? ''}</textarea></label>
+  <label>ABN (optional)<input name="abn" inputmode="numeric" maxlength="14" value="${v.abn ?? ''}" autocomplete="off"></label>
+  </fieldset>
+  <fieldset><legend>Contact (from the enquiry; optional)</legend>
+  <label>Contact’s name<input name="contactName" maxlength="120" value="${v.contactName ?? ''}" autocomplete="off"></label>
+  <label>Contact’s email<input type="email" name="contactEmail" maxlength="254" value="${v.contactEmail ?? ''}" autocomplete="off"></label>
+  <label>Contact’s phone<input name="contactPhone" maxlength="25" value="${v.contactPhone ?? ''}" autocomplete="off"></label>
+  </fieldset>
+  <fieldset><legend>Venue and size</legend>
+  <p class="small">Where the club plays. It sets the pickup-or-post default and the standard postage on a posted batch’s invoice.${!club.venuePostcode && postcodeFromAddress(club.billingAddress) ? ` No venue postcode is saved, so invoices use the ${postcodeFromAddress(club.billingAddress)} at the end of the billing address.` : ''}</p>
+  <label>Venue suburb<input name="suburb" maxlength="100" value="${v.suburb ?? ''}"></label>
+  <label>Postcode<input name="postcode" inputmode="numeric" pattern="\\d{4}" maxlength="4" value="${v.postcode ?? ''}"></label>
+  <label>Rough size (members who play)<input name="memberCount" inputmode="numeric" pattern="\\d{1,6}" maxlength="6" value="${v.memberCount ?? ''}"></label>
+  </fieldset>
+  <fieldset><legend>Pickup or post</legend>
+  <p class="small" data-testid="method-now">Now: <strong>${eff ? FULFILMENT_LABELS[eff] : 'not set'}</strong>${club.fulfilmentOverride ? html` (your override${club.fulfilmentOverrideAt ? `, ${calendarDay(sydneyDate(club.fulfilmentOverrideAt))}` : ''})` : club.fulfilmentDefault ? ' (from the service area)' : ''}.
+  ${club.fulfilmentDefault ? html`The service area (list ${club.areaVersion ?? '—'}) gives ${FULFILMENT_LABELS[club.fulfilmentDefault]} for ${club.suburb ?? '—'} ${club.venuePostcode ?? ''}.` : 'With no venue on file the service area isn’t used: choose below.'}</p>
+  ${club.areaReview ? html`<p class="flash error" role="note">The suburb is on our list but with a different postcode. Several NSW suburb names exist in more than one place: check the venue.</p>` : ''}
+  <label>Method
+    <select name="fulfilment">
+      <option value=""${v.fulfilment ? '' : html` selected`}>Use the service area’s default</option>
+      <option value="local"${v.fulfilment === 'local' ? html` selected` : ''}>Local pickup and drop-off</option>
+      <option value="postal"${v.fulfilment === 'postal' ? html` selected` : ''}>Post</option>
+    </select>
+  </label>
+  </fieldset>
+  <label>Notes (only you see them)<textarea name="notes" maxlength="${MAX_CLUB_NOTE}" rows="3">${v.notes ?? ''}</textarea></label>
+  <p class="small">Invoices already issued keep the details they were issued with. Each save is in the Change Log (names, emails and phone numbers as “changed” only).</p>
+  <button type="submit">Save</button>
+</form></details>`;
+}
+
+/** The pipeline (SCRUM-93): the meeting and the stage buttons, only while the club is on its way in (SCRUM-125). */
+function pipelineSection(ctx: PageContext, club: Club): Html | string {
+  if (!isOpenLead(club)) return '';
+  return html`<h2>Pipeline</h2>
 <p>Now: <strong>${STATUS_LABELS[club.status]}</strong>${club.meetingOn ? html`, meeting <strong>${meetingText(club)}</strong>` : ''}.</p>
 <form method="post" action="/admin/clubs/${club.id}/meeting" class="inline">
   ${csrfField(ctx)}
@@ -282,20 +365,32 @@ ${
   <label>Length in minutes (optional)<input name="meetingMinutes" inputmode="numeric" pattern="\\d{1,3}" value="${club.meetingMinutes ?? ''}"></label>
   <button type="submit" class="secondary">Save meeting</button>
 </form>
-<p class="small">Set the date first and add the time and length later. The meeting shows on the club’s company in HubSpot (“Club meeting”). Clearing the date clears all three.</p>`
-    : ''
+<p class="small">Set the date first and add the time and length later. The meeting shows on the club’s company in HubSpot (“Club meeting”). Clearing the date clears all three.</p>
+${stageButtons(ctx, club, MOVES[club.status])}`;
 }
-${
-  open || club.status === 'inactive'
-    ? html`<div class="actions">${moves
-        .filter((s) => club.status !== 'inactive' || s === 'lead')
-        .map(
-          (s) => html`<form method="post" action="/admin/clubs/${club.id}/stage" class="inline">${csrfField(ctx)}<input type="hidden" name="to" value="${s}"><button type="submit"${
-            s === 'inactive' ? html` class="danger"` : html` class="secondary"`
-          }>${moveLabel(club.status, s)}</button></form>`,
-        )}</div>`
-    : ''
-}`;
+
+function stageButtons(ctx: PageContext, club: Club, moves: readonly ClubStatus[]): Html {
+  return html`<div class="actions">${moves.map(
+    (s) => html`<form method="post" action="/admin/clubs/${club.id}/stage" class="inline">${csrfField(ctx)}<input type="hidden" name="to" value="${s}"><button type="submit"${
+      s === 'inactive' ? html` class="danger"` : html` class="secondary"`
+    }>${moveLabel(club.status, s)}</button></form>`,
+  )}</div>`;
+}
+
+/** Make inactive, or bring an inactive club back: as Active (it had been one) or as a lead. */
+function activeSection(ctx: PageContext, club: Club): Html | string {
+  if (club.status === 'active') {
+    return html`<form method="post" action="/admin/clubs/${club.id}/active">
+  ${csrfField(ctx)}<input type="hidden" name="active" value="no">
+  <button type="submit" class="danger">Make inactive</button>
+</form>
+<p class="small">An inactive club keeps its batches and invoices; it just can’t have new batches.</p>`;
+  }
+  if (club.status !== 'inactive') return '';
+  return html`<div class="actions"><form method="post" action="/admin/clubs/${club.id}/active" class="inline">
+  ${csrfField(ctx)}<input type="hidden" name="active" value="yes"><button type="submit">Reactivate</button>
+</form>${stageButtons(ctx, club, ['lead'])}</div>
+<p class="small">Reactivate a club that had agreed; reopen one that never did as a lead.</p>`;
 }
 
 /** The club agreement: send the live version, and record the reply (SCRUM-94). */
@@ -341,31 +436,74 @@ ${
 }`;
 }
 
-/** The club's private link (SCRUM-95): send it, replace it, and what has happened to it. */
-function linkSection(ctx: PageContext, club: Club, events: ClubLinkEvent[]): Html | string {
-  if (club.status !== 'active' && events.length === 0) return '';
+/** The club's private link (SCRUM-95): send it or replace it. What happened to it is in the Change Log (SCRUM-125). */
+function linkSection(ctx: PageContext, club: Club): Html | string {
+  if (club.status === 'inactive') return html`<h2>Club link</h2>
+<p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`;
+  if (club.status !== 'active') return '';
   return html`<h2>Club link</h2>
 <p class="small">The club’s private page, /club#…, shows its batches, invoices and when to expect each batch back. It goes to ${
     [club.billingEmail, club.contactEmail].filter((e, i, a) => e && a.indexOf(e) === i).join(' and ') || 'the club’s contacts'
   }. Clubs can ask for it again from that page.</p>
-${
-  club.status === 'active'
-    ? html`<div class="actions">
+<div class="actions">
 <form method="post" action="/admin/clubs/${club.id}/link/send" class="inline">${csrfField(ctx)}<button type="submit" class="secondary">Send club link</button></form>
 <form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
 </div>
-<p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person.</p>`
-    : html`<p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`
+<p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person.</p>`;
 }
-<h3>Link history</h3>
+
+/** SCRUM-125: one row per disputed invoice; opening it shows its notes and the reasons (for Attila only). */
+function disputedSection(club: Club, disputed: DisputedInvoice[], q: ClubPageQuery): Html | string {
+  if (!disputed.length) return '';
+  // A Disputed link from a batch row asks for its invoice: show the page it is on, opened.
+  const at = q.invoice ? disputed.findIndex((d) => d.invoiceNumber === q.invoice) : -1;
+  const page = at >= 0 ? Math.floor(at / q.per.disputed) + 1 : q.page.disputed;
+  const shown = pageOf(disputed, q.per.disputed, page);
+  const table = html`<table class="list" data-testid="disputed-table">
+<thead><tr><th scope="col">Invoice</th><th scope="col">Batch</th><th scope="col">Issued</th><th scope="col" class="num">Original</th><th scope="col" class="num">Written off</th><th scope="col" class="num">Charged</th><th scope="col">Notes and reasons</th></tr></thead>
+<tbody>${shown.rows.map(
+    (d) => html`<tr id="${disputedAnchor(d.invoiceNumber)}" data-testid="disputed-invoice"><td><a href="/admin/documents/${d.invoiceNumber}">${d.invoiceNumber}</a></td><td><a href="/admin/batches/${d.batchReference}">${d.batchReference}</a></td><td>${calendarDay(d.issuedOn)}</td><td class="num">${dollars(d.originalCents)}</td><td class="num">${dollars(d.writtenOffCents)}</td><td class="num">${dollars(d.chargedCents)}</td><td><details${d.invoiceNumber === q.invoice ? html` open` : ''}><summary>${d.writeOffs.length} ${d.writeOffs.length === 1 ? 'write-off' : 'write-offs'}</summary>${writeOffRows(d.writeOffs)}</details></td></tr>`,
+  )}</tbody></table>`;
+  return html`<h2 id="disputed">Disputed invoices</h2>
+<p class="small">What was written off and why, including GST where charged. For you only: the club sees the adjustment notes, never the reasons.</p>
+${pagedTable(club.id, { ...q, page: { ...q.page, disputed: shown.page } }, 'disputed', 'Disputed invoices', table, shown, disputed.length)}`;
+}
+
+/** SCRUM-125: the Club Change Log, newest first, searchable by type and details. */
+function changeLogSection(club: Club, entries: ChangeEntry[], q: ClubPageQuery): Html {
+  const matching = entries.filter((e) => matchesLogSearch(e, q.search));
+  const shown = pageOf(matching, q.per.log, q.page.log);
+  const table = html`<table class="list log" data-testid="change-log">
+<thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">By</th><th scope="col">Details</th></tr></thead>
+<tbody>${shown.rows.map((e) => html`<tr data-testid="change-log-row"><td>${when(e.at)}</td><td>${CHANGE_TYPE_LABELS[e.type]}</td><td>${ACTOR_LABELS[e.actor]}</td><td><code>${detailsLine(e.details)}</code></td></tr>`)}</tbody></table>`;
+  return html`<h2 id="change-log">Club Change Log</h2>
+<p class="small">What happened to this club, newest first: what changed (names, emails and phone numbers as “changed” only), the agreement, the club link. Status moves and Method changes before 10 December 2026 weren’t recorded.</p>
+<form class="list-options" method="get" action="/admin/clubs/${club.id}#change-log" role="search">${keepFields(q, 'search')}
+  <label>Search <input type="search" name="lq" value="${q.search}" maxlength="${MAX_LOG_SEARCH}" placeholder="Type or details, like Status or postcode" data-testid="change-log-search"></label>
+  <button type="submit">Search</button>${q.search ? html` <a href="${clubHref(club.id, q, { table: 'log', page: 1, search: '' })}">Clear</a>` : ''}
+</form>
 ${
-  events.length
-    ? html`<ul class="outbox" data-testid="link-history">${events.map((e) => html`<li>${LINK_EVENT_LABELS[e.kind]} <span class="small">${when(e.at)}</span></li>`)}</ul>`
-    : html`<p class="empty">No link sent yet.</p>`
+  matching.length
+    ? pagedTable(club.id, { ...q, page: { ...q.page, log: shown.page } }, 'log', 'Club Change Log', table, shown, matching.length)
+    : html`<p class="empty">${q.search ? 'Nothing in the log matches that.' : 'Nothing logged yet.'}</p>`
 }`;
 }
 
-export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: string, flash?: Flash, form?: Partial<Club>, sync?: BatchEmail | null, agreements: ClubAgreement[] = [], live: AgreementVersion | null = null, linkEvents: ClubLinkEvent[] = [], pickups: PickupRequest[] = [], disputed: DisputedInvoice[] = []): string {
+export interface ClubPageData {
+  batches: Batch[];
+  today: string;
+  sync?: BatchEmail | null;
+  agreements: ClubAgreement[];
+  live: AgreementVersion | null;
+  pickups: PickupRequest[];
+  disputed: DisputedInvoice[];
+  log: ChangeEntry[];
+  query: ClubPageQuery;
+}
+
+export function clubPage(ctx: PageContext, club: Club, data: ClubPageData, flash?: Flash, form?: DetailsForm): string {
+  const { batches, today, query: q } = data;
+  const shownBatches = pageOf(batches, q.per.batches, q.page.batches);
   return layout(
     ctx,
     club.name,
@@ -373,21 +511,14 @@ export function clubPage(ctx: PageContext, club: Club, batches: Batch[], today: 
 ${flashBox(flash)}
 <h1>${club.name}${testBadge(club.isTest)} ${clubBadge(club)}</h1>
 <p class="small">Added ${when(club.createdAt)}. ${
-  club.billingEmail ? html`Invoices go to ${club.billingName}, ${club.billingEmail}.` : html`No billing details yet: add them (Edit the club) before making it Active.`
+  club.billingEmail ? html`Invoices go to ${club.billingName}, ${club.billingEmail}.` : html`No billing details yet: add them (Edit the club’s details) before making it Active.`
 }</p>
-${crmLine(ctx, sync)}
+${crmLine(ctx, data.sync)}
 ${pipelineSection(ctx, club)}
-${fulfilmentSection(ctx, club)}
-${agreementSection(ctx, club, agreements, live, today)}
-${linkSection(ctx, club, linkEvents)}
-${club.status === 'active' || pickups.length ? html`<h2>Pickup requests</h2>
-${pickups.length ? pickupRows(pickups, false) : html`<p class="empty">No pickup requests yet. The club asks from its private page${effectiveFulfilment(club) === 'local' ? '' : ' once Method is local pickup'}.</p>`}` : ''}
-
-<h2>Batches</h2>
-${batches.length ? batchRows(batches, false, today) : html`<p class="empty">No batches yet.</p>`}
-${disputed.length ? html`<h2 id="disputed">Disputed invoices</h2>
-<p class="small">What was written off and why. For you only: the club sees the adjustment notes, never the reasons.</p>
-${disputed.map((d) => disputedInvoiceBlock(d, { withBatch: true }))}` : ''}
+${detailsForm(ctx, club, form)}
+${activeSection(ctx, club)}
+${club.status === 'active' || data.pickups.length ? html`<h2>Pickup requests</h2>
+${data.pickups.length ? pickupRows(data.pickups, false) : html`<p class="empty">No pickup requests yet. The club asks from its private page${effectiveFulfilment(club) === 'local' ? '' : ' once Method is local pickup'}.</p>`}` : ''}
 ${
   club.status === 'active'
     ? html`<details class="action"><summary>Record a batch received</summary>
@@ -409,25 +540,12 @@ ${
       ? html`<p class="small">This club is inactive: reactivate it to record a new batch.</p>`
       : html`<p class="small">Batches can be recorded once the club is Active.</p>`
 }
-
-<details class="action"${form ? html` open` : ''}><summary>Edit the club’s details</summary>
-<form method="post" action="/admin/clubs/${club.id}">
-  ${csrfField(ctx)}
-  ${clubFields(form ?? club)}
-  <p class="small">Invoices already issued keep the details they were issued with.</p>
-  <button type="submit">Save</button>
-</form></details>
-
-${
-  isCustomer(club)
-    ? html`<form method="post" action="/admin/clubs/${club.id}/active">
-  ${csrfField(ctx)}
-  <input type="hidden" name="active" value="${club.status === 'active' ? 'no' : 'yes'}">
-  <button type="submit"${club.status === 'active' ? html` class="danger"` : ''}>${club.status === 'active' ? 'Make inactive' : 'Reactivate'}</button>
-</form>
-<p class="small">An inactive club keeps its batches and invoices; it just can’t have new batches.</p>`
-    : ''
-}`,
+<h2 id="batches">Batches</h2>
+${batches.length ? pagedTable(club.id, { ...q, page: { ...q.page, batches: shownBatches.page } }, 'batches', 'Batches', batchRows(shownBatches.rows, false, today), shownBatches, batches.length) : html`<p class="empty">No batches yet.</p>`}
+${agreementSection(ctx, club, data.agreements, data.live, today)}
+${linkSection(ctx, club)}
+${disputedSection(club, data.disputed, q)}
+${changeLogSection(club, data.log, q)}`,
   );
 }
 

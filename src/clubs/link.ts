@@ -17,6 +17,7 @@ import { hashToken, TOKEN_RE } from '../orders/model.js';
 import { BATCH_STATUS_LABELS, ClubError, expectedBackBy, isSettledByNote, type BatchMethod, type BatchStatus } from './clubs.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
 import { CLUB_SETTLED_SQL } from './balance.js';
+import { logClubChange, type Actor } from './change-log.js';
 
 export const LINK_EVENT_KINDS = ['sent', 'replaced', 'requested', 'welcome', 'batch'] as const;
 export type ClubLinkEventKind = (typeof LINK_EVENT_KINDS)[number];
@@ -32,8 +33,12 @@ export const LINK_EVENT_LABELS: Record<ClubLinkEventKind, string> = {
   batch: 'Link sent with the email for a batch picked up or received',
 };
 
+/** Who causes each link event, for the Club Change Log (SCRUM-125). */
+const LINK_EVENT_ACTOR: Record<ClubLinkEventKind, Actor> = { sent: 'admin', replaced: 'admin', requested: 'club', welcome: 'admin', batch: 'system' };
+
 export async function logLinkEvent(q: Queryable, clubId: string, kind: ClubLinkEventKind, at: Date): Promise<void> {
   await q.query('INSERT INTO club_link_events (club_id, kind, at) VALUES ($1::uuid, $2, $3)', [clubId, kind, at]);
+  await logClubChange(q, clubId, `link_${kind}`, LINK_EVENT_ACTOR[kind], {}, at);
 }
 
 export async function linkEvents(q: Queryable, clubId: string, limit = 20): Promise<ClubLinkEvent[]> {
