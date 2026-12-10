@@ -99,6 +99,7 @@ export function createApp(config: Config, deps: AppDeps) {
         linksPerIpHour: config.LINKS_LIMIT_PER_IP_HOUR,
         minFillSeconds: config.ORDER_MIN_FILL_SECONDS,
         discountChecksPerIpHour: config.DISCOUNT_CHECK_LIMIT_PER_IP_HOUR,
+        statusPerIpHour: config.STATUS_LIMIT_PER_IP_HOUR,
       },
       now: deps.now,
       peer: deps.peer,

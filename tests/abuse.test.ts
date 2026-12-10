@@ -103,6 +103,59 @@ describe(`rate limits (${DB_BACKEND})`, () => {
   });
 });
 
+describe(`status-link lookups are rate limited per IP (SCRUM-128, ${DB_BACKEND})`, () => {
+  const JSON_POST = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', Origin: SITE } });
+  const lookup = (t: TestApp, kind: 'status' | 'document', body: unknown = { token: 'x' }) => t.app.request(`/api/orders/${kind}`, JSON_POST(body));
+  const badToken = (i: number) => ({ token: `not-a-token-${i}`, number: 'PMP-INV-0001' });
+
+  it('120 lookups in an hour are answered, the 121st is a 429 with Retry-After and the usual body (AC1)', async () => {
+    t = await makeApp();
+    for (let i = 0; i < 120; i++) expect((await lookup(t, 'status', badToken(i))).status).toBe(404);
+    const res = await lookup(t, 'status', badToken(121));
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(3500);
+    expect(await res.json()).toMatchObject({ error: 'rate_limited', message: expect.stringMatching(/try again later/), retryAfter: expect.any(Number) });
+  });
+
+  it('status and document lookups share one count, and unknown or malformed tokens count (AC2)', async () => {
+    t = await makeApp({ env: { STATUS_LIMIT_PER_IP_HOUR: '4' } });
+    expect((await lookup(t, 'status', badToken(1))).status).toBe(404);
+    expect((await lookup(t, 'document', badToken(2))).status).toBe(404);
+    expect((await lookup(t, 'status', 'not even an object')).status).toBe(404);
+    expect((await lookup(t, 'document', {})).status).toBe(404);
+    expect((await lookup(t, 'status', badToken(5))).status).toBe(429);
+    expect((await lookup(t, 'document', badToken(6))).status).toBe(429);
+  });
+
+  it('another address is not affected, and the count starts again after the hour (AC3)', async () => {
+    t = await makeApp({ env: { STATUS_LIMIT_PER_IP_HOUR: '2' } });
+    await lookup(t, 'status');
+    await lookup(t, 'status');
+    expect((await lookup(t, 'status')).status).toBe(429);
+    t.peer.address = '198.51.100.20';
+    expect((await lookup(t, 'status')).status).toBe(404);
+    t.peer.address = '203.0.113.7';
+    t.clock.now = new Date(t.clock.now.getTime() + 61 * 60 * 1000);
+    expect((await lookup(t, 'status')).status).toBe(404);
+  });
+
+  it('a customer’s valid link works up to the limit, and a refusal never echoes the token (AC1)', async () => {
+    t = await makeApp({ env: { STATUS_LIMIT_PER_IP_HOUR: '3' } });
+    const placed = await post(t, await orderForm(t));
+    const { statusToken } = (await placed.json()) as { statusToken: string };
+    for (let i = 0; i < 3; i++) expect((await lookup(t, 'status', { token: statusToken })).status).toBe(200);
+    const res = await lookup(t, 'status', { token: statusToken });
+    expect(res.status).toBe(429);
+    expect(JSON.stringify(await res.json())).not.toContain(statusToken);
+  });
+
+  it('the limit is a setting (AC4)', async () => {
+    t = await makeApp({ env: { APP_ENV: 'staging', STATUS_LIMIT_PER_IP_HOUR: '3' } });
+    for (let i = 0; i < 3; i++) expect((await lookup(t, 'status')).status).toBe(404);
+    expect((await lookup(t, 'status')).status).toBe(429);
+  });
+});
+
 describe('client IP behind the gateway', () => {
   it('ignores X-Forwarded-For from a peer that is not a trusted proxy', async () => {
     const trusted = new TrustedProxies(['172.18.0.0/16']);

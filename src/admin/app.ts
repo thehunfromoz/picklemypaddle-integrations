@@ -65,7 +65,7 @@ import { acceptPickup, cancelPickup, collectPickup, findPickup, hasOverdueInvoic
 import { batchesPage, batchPage, clubPage, clubsPage, linkRequestDayPage, parseClubPageQuery, type ClubsPageExtras } from './club-pages.js';
 import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
-import { linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
+import { clubLinkFacts, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setMeeting } from '../clubs/leads.js';
 import { DETAIL_FIELDS, saveClubDetails, type DetailsForm } from '../clubs/details.js';
 import { clubChangeLog } from '../clubs/change-log.js';
@@ -579,6 +579,7 @@ export function createAdminApp(deps: AdminDeps) {
         pickups: await pickupsOfClub(deps.db, club.id),
         disputed: await disputedInvoices(deps.db, { clubId: club.id }),
         log: await clubChangeLog(deps.db, club.id),
+        link: await clubLinkFacts(deps.db, club.id),
         query: parseClubPageQuery((name) => c.req.query(name)),
       }, flash, form),
       status,
@@ -694,7 +695,12 @@ export function createAdminApp(deps: AdminDeps) {
       if (!saved) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
       log('admin_club_saved', { club: club.id });
       const done = saved.venueChanged ? (saved.overridden ? 'club_saved_override' : 'club_saved_venue') : 'club_saved';
-      return c.redirect(`/admin/clubs/${club.id}?done=${done}`, 303);
+      // SCRUM-130: an offer to Replace the link, only when a contact's email changed on an Active club with a working link.
+      // The save has already happened: if the link can't be looked up, skip the offer rather than fail the page.
+      const offerReplace =
+        saved.contactEmailChanged && club.status === 'active' &&
+        (await clubLinkFacts(deps.db, club.id).then((f) => f.working, (e) => (logError('club_link_facts_failed', e, { club: club.id }), false)));
+      return c.redirect(`/admin/clubs/${club.id}?done=${done}${offerReplace ? '&replace=1' : ''}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, form);

@@ -124,10 +124,10 @@ const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code ===
 
 /**
  * Saves the form, logs what changed and queues the CRM sync, in one transaction. Returns whether the
- * venue changed and whether the Method override differs from the service area's default (so a changed
+ * venue changed, whether a contact's email changed (SCRUM-130) and whether the Method override differs from the service area's default (so a changed
  * venue that "did nothing" can be explained), or null if there's no such club.
  */
-export async function saveClubDetails(db: Db, id: string, form: DetailsForm, guard: EmailGuard, now: Date): Promise<{ venueChanged: boolean; overridden: boolean } | null> {
+export async function saveClubDetails(db: Db, id: string, form: DetailsForm, guard: EmailGuard, now: Date): Promise<{ venueChanged: boolean; overridden: boolean; contactEmailChanged: boolean } | null> {
   try {
     return await db.tx(async (q) => {
       const { rows } = await q.query<Row>(
@@ -180,7 +180,9 @@ export async function saveClubDetails(db: Db, id: string, form: DetailsForm, gua
         await logClubChange(q, id, 'method', 'admin', { from: was.fulfilment_override ?? 'default', to: d.fulfilment ?? 'default' }, now);
       }
       await enqueueClubCrmSync(q, id, now);
-      return { venueChanged, overridden: !!d.fulfilment && d.fulfilment !== (fulfilmentDefault ?? '') };
+      // SCRUM-130: a changed billing or enquiry email may mean someone has left, so the page offers to Replace the link.
+      const contactEmailChanged = 'billingEmail' in change || 'contactEmail' in change;
+      return { venueChanged, overridden: !!d.fulfilment && d.fulfilment !== (fulfilmentDefault ?? ''), contactEmailChanged };
     });
   } catch (err) {
     if (isUniqueViolation(err)) throw new ClubError('duplicate_name', 'There’s already a club with that name.');

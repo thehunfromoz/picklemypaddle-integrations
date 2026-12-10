@@ -2,7 +2,7 @@
  * Order emails (SCRUM-69): templates, the Resend adapter, the allow-list and the outbox.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKOFF_MINUTES, isAllowed, linksMailer, MAX_ATTEMPTS, processOutbox, retryEmail, type MailSettings, type OutboxDeps } from '../src/email/outbox.js';
+import { BACKOFF_MINUTES, enqueueOrderEmail, isAllowed, linksMailer, MAX_ATTEMPTS, processOutbox, retryEmail, type MailSettings, type OutboxDeps } from '../src/email/outbox.js';
 import { ALERT_TO, FROM, REPLY_TO, resendSender, SendError, type EmailMessage, type EmailSender } from '../src/email/sender.js';
 import { placeholdersIn, render, sampleContext, TEMPLATES } from '../src/email/templates.js';
 import { lookupStatus, requestLinks } from '../src/orders/status.js';
@@ -222,7 +222,7 @@ describe(`order emails through the outbox (${DB_BACKEND})`, () => {
     expect(sender.sent.every((m) => !m.subject.includes('[TEST]'))).toBe(true);
   });
 
-  it('a failed send is retried with backoff, never fails the order, and drops the token it minted', async () => {
+  it('a failed send is retried with backoff and never fails the order; the token of a temporary failure is kept (SCRUM-99 AC1)', async () => {
     t = await makeApp({ env: { APP_ENV: 'staging' } });
     const sender = fakeSender();
     sender.failures.push(new SendError('http:503', false));
@@ -233,14 +233,82 @@ describe(`order emails through the outbox (${DB_BACKEND})`, () => {
     const [first] = await rowsOf(t);
     expect(first).toMatchObject({ state: 'pending', attempts: 1, last_error: 'http:503' });
     expect(new Date(first!.next_attempt_at).getTime() - t.clock.now.getTime()).toBe(BACKOFF_MINUTES[0] * 60_000);
-    // The token minted for the failed send was deleted; the alert carries none.
-    expect(await count(t.db, 'status_tokens')).toBe(tokensBefore);
+    // The email may have been delivered, so the token minted for the failed send stays; the alert carries none.
+    expect(await count(t.db, 'status_tokens')).toBe(tokensBefore + 1);
 
     // Not due yet.
     expect(await processOutbox(outbox(t, sender))).toMatchObject({ sent: 0, retrying: 0 });
     t.clock.now = new Date(t.clock.now.getTime() + 60_000);
     expect(await processOutbox(outbox(t, sender))).toMatchObject({ sent: 1 });
     expect((await rowsOf(t))[0]).toMatchObject({ state: 'sent', attempts: 2, last_error: null });
+    // The retry minted its own token and sent it with the same idempotency key.
+    expect(await count(t.db, 'status_tokens')).toBe(tokensBefore + 2);
+    expect(sender.sent.filter((m) => m.to === ORDER_EMAIL).map((m) => m.idempotencyKey)).toHaveLength(1);
+  });
+
+  it('an email that timed out after it was delivered still has a working status link (SCRUM-99 AC1)', async () => {
+    t = await makeApp({ env: { APP_ENV: 'staging' } });
+    await post(t, await orderForm(t));
+    // The provider accepted the mail, then the call timed out: the customer has it, the service saw an error.
+    const delivered: EmailMessage[] = [];
+    let timeOutOnce = true;
+    const sender: EmailSender = {
+      name: 'timeout-after-delivery',
+      async send(m) {
+        if (timeOutOnce && m.to === ORDER_EMAIL) {
+          timeOutOnce = false;
+          delivered.push(m);
+          throw new SendError('network:TimeoutError', false);
+        }
+        // Resend drops a repeat of a key it has already accepted.
+        if (!delivered.some((d) => d.idempotencyKey === m.idempotencyKey)) delivered.push(m);
+        return { id: 'x' };
+      },
+    };
+    await processOutbox(outbox(t, sender));
+    t.clock.now = new Date(t.clock.now.getTime() + 60_000);
+    await processOutbox(outbox(t, sender));
+    const reached = delivered.find((m) => m.to === ORDER_EMAIL)!;
+    const token = tokenFrom(reached.text);
+    expect(token).toBeDefined();
+    expect((await lookupStatus(t.db, token, t.clock.now))?.status).toBe('submitted');
+  });
+
+  it('a permanent failure or a template that cannot render deletes the token it minted (SCRUM-99 AC2)', async () => {
+    t = await makeApp({ env: { APP_ENV: 'staging' } });
+    await post(t, await orderForm(t));
+    const tokensBefore = await count(t.db, 'status_tokens');
+    const sender = fakeSender();
+    sender.failures.push(new SendError('http:422', true));
+    await processOutbox(outbox(t, sender));
+    expect((await rowsOf(t))[0]).toMatchObject({ state: 'failed', last_error: 'http:422' });
+    expect(await count(t.db, 'status_tokens')).toBe(tokensBefore);
+
+    // A render error: the template itself can't be built (a payment reminder with no lapse date), so nothing was sent.
+    await t.db.query(`DELETE FROM outbox WHERE state = 'failed'`);
+    const orderId = (await t.db.query<{ id: string }>('SELECT id FROM orders LIMIT 1')).rows[0]!.id;
+    await enqueueOrderEmail(t.db, orderId, 'payment_reminder', t.clock.now, {});
+    const before2 = await count(t.db, 'status_tokens');
+    const spy = fakeSender();
+    await processOutbox(outbox(t, spy));
+    expect((await rowsOf(t)).find((r) => r.template === 'payment_reminder')).toMatchObject({ state: 'failed', last_error: expect.stringMatching(/^render:/) });
+    expect(spy.sent.map((m) => m.subject).join()).not.toContain('reminder'); // nothing was sent for it
+    expect(await count(t.db, 'status_tokens')).toBe(before2); // the token minted for it is gone again
+  });
+
+  it('when every attempt fails temporarily the email is failed but the last token is kept (SCRUM-99 AC3)', async () => {
+    t = await makeApp({ env: { APP_ENV: 'staging' } });
+    await post(t, await orderForm(t));
+    await t.db.query(`DELETE FROM outbox WHERE template = 'alert_submitted' OR kind = 'crm'`);
+    const tokensBefore = await count(t.db, 'status_tokens');
+    const sender = fakeSender();
+    sender.failures.push(...Array.from({ length: MAX_ATTEMPTS }, () => new SendError('http:500', false)));
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      await processOutbox(outbox(t, sender));
+      t.clock.now = new Date(t.clock.now.getTime() + 13 * 60 * 60_000);
+    }
+    expect((await rowsOf(t))[0]).toMatchObject({ state: 'failed', attempts: MAX_ATTEMPTS });
+    expect(await count(t.db, 'status_tokens')).toBe(tokensBefore + MAX_ATTEMPTS);
   });
 
   it('gives up on a permanent failure or after the last attempt, and the admin retry puts it back', async () => {
