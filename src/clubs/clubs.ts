@@ -182,8 +182,6 @@ export const isOverdue = (b: Batch, today: string) =>
 
 const clean = (v: string | null | undefined) => (v ?? '').trim();
 
-/** Domains reserved for tests (RFC 2606 and 6761): nobody real is ever at these. */
-
 /**
  * Outside production a club's billing email must be one of Attila's own (EMAIL_ALLOWLIST) or at a
  * reserved test domain, so a real club's address never gets into staging: it would reach the
