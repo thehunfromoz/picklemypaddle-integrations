@@ -4,7 +4,7 @@
  *
  *  - Details are JSON, shown on one line with the key fields first (`detailsLine`).
  *  - Never a person's name, an email address or a phone number: changes to those are logged as
- *    "changed" only. The lead's message and preferred times are kept, as the club wrote them, in the
+ *    "changed" only. One exception, decided by Attila (10 Dec 2026): who replied "I agree". The lead's message and preferred times are kept, as the club wrote them, in the
  *    "Lead received" entry (they are also on the company in HubSpot).
  *  - Entries are written in the same transaction as the change, and never edited.
  */
@@ -73,7 +73,7 @@ export async function clubChangeLog(q: Queryable, clubId: string): Promise<Chang
 
 /** The order keys are shown in: the ones that say what happened first, the rest after, alphabetically. */
 const KEY_ORDER = [
-  'from', 'to', 'added', 'version', 'acceptedOn', 'resent', 'meetingOn', 'meetingTime', 'meetingMinutes',
+  'from', 'to', 'added', 'version', 'acceptedOn', 'acceptedBy', 'resent', 'meetingOn', 'meetingTime', 'meetingMinutes',
   'name', 'suburb', 'postcode', 'members', 'method', 'serviceArea', 'abn',
   'billingName', 'billingEmail', 'billingAddress', 'contactName', 'contactEmail', 'contactPhone', 'notes',
   'preferredTimes', 'message', 'backfilled',

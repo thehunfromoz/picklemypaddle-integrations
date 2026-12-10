@@ -307,8 +307,8 @@ export async function recordAcceptance(
       'UPDATE club_agreements SET accepted_on = $2::date, accepted_by = $3, accepted_note = $4, accepted_recorded_at = $5 WHERE id = $1',
       [row.id, args.acceptedOn, acceptedBy, note || null, args.now],
     );
-    // SCRUM-125: never who replied or the note (they may name someone).
-    await logClubChange(q, args.clubId, 'agreement_accepted', 'admin', { version, acceptedOn: args.acceptedOn }, args.now);
+    // SCRUM-125 UAT (Attila, 10 Dec 2026): who replied is logged; the note isn't.
+    await logClubChange(q, args.clubId, 'agreement_accepted', 'admin', { version, acceptedOn: args.acceptedOn, acceptedBy }, args.now);
     if (becomesActive) {
       await q.query(`UPDATE clubs SET status = 'active', updated_at = $2, last_activity_at = $2 WHERE id = $1::uuid`, [args.clubId, args.now]);
       await logClubChange(q, args.clubId, 'status', 'admin', { from: 'agreement_sent', to: 'active' }, args.now);

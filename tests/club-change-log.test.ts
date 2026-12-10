@@ -12,7 +12,7 @@ import { createLead, moveClub, setFulfilmentOverride, setMeeting, validateLead }
 import { requestClubLink, sendClubLink } from '../src/clubs/link.js';
 import { mapClub } from '../src/crm/crm.js';
 import { COMPANY_PROPERTIES } from '../src/crm/hubspot.js';
-import { migrate, MIGRATIONS } from '../src/db/migrations.js';
+import { LATEST_VERSION, migrate, MIGRATIONS } from '../src/db/migrations.js';
 import { clubPage, DEFAULT_PER_PAGE, parseClubPageQuery } from '../src/admin/club-pages.js';
 import type { DisputedInvoice } from '../src/clubs/write-offs.js';
 import type { Db } from '../src/db/db.js';
@@ -218,7 +218,7 @@ describe('AC3 and AC4: the Batches and Disputed invoices tables', () => {
   it('parses the query defensively: defaults 10, 3 and 3', () => {
     const q = parseClubPageQuery(() => undefined);
     expect(q.per).toEqual(DEFAULT_PER_PAGE);
-    expect(DEFAULT_PER_PAGE).toEqual({ batches: 10, disputed: 3, log: 3 });
+    expect(DEFAULT_PER_PAGE).toEqual({ batches: 10, agreement: 3, disputed: 3, log: 3 });
     expect(parseClubPageQuery((n) => ({ inv: 'PMP-INV-0042', lq: '  x  ', dn: '25' })[n]!)).toMatchObject({ invoice: 'PMP-INV-0042', search: 'x', per: { disputed: 25 } });
     expect(parseClubPageQuery((n) => ({ inv: '<script>' })[n]!).invoice).toBeNull();
   });
@@ -245,6 +245,39 @@ describe('AC4: the Disputed invoices table', () => {
     expect(linked).toContain('Page 2 of 2 · 5 rows');
     expect(shown(render({ inv: 'PMP-INV-0002', dn: '10' }))).toHaveLength(5);
     expect(shown(render({ inv: 'PMP-INV-0009' }))).toEqual(['PMP-INV-0001', 'PMP-INV-0002', 'PMP-INV-0003']); // not this club's: the first page
+  });
+});
+
+describe('SCRUM-125 UAT: the Agreement section', () => {
+  it('is closed by default with where things stand on its line; a paged table (3 a page) that stays open while paged', async () => {
+    const c = await customer();
+    const agreements = [1, 2, 3, 4].map((n) => ({
+      id: String(n), version: n, label: `0.${n}`, sentAt: new Date(`2026-11-0${n}T01:00:00Z`), sentTo: 'sam@test.picklemypaddle.com',
+      acceptedOn: n === 3 ? '2026-11-05' : null, acceptedBy: n === 3 ? 'Sam Payer' : null, acceptedNote: null,
+    }));
+    const render = (query: Record<string, string>) =>
+      clubPage({ admin: { login: 'a', name: null, csrf: 'x' }, isProduction: false, now: t.clock.now }, c, {
+        batches: [], today: '2026-12-10', agreements, live: null, pickups: [], disputed: [], log: [], query: parseClubPageQuery((k) => query[k]),
+      });
+    const closed = render({});
+    expect(closed).toContain('<details class="section" id="agreement" data-testid="agreement-section"><summary><h2>Agreement</h2>');
+    expect(closed).toContain('<span class="small" data-testid="agreement-standing">0.3 accepted 5 Nov 2026; 0.1, 0.2, 0.4 waiting for “I agree”</span>');
+    const rows = (html: string) => (html.slice(html.indexOf('data-testid="agreements"'), html.indexOf('</table>', html.indexOf('data-testid="agreements"'))).match(/<tr>/g) ?? []).length - 1;
+    expect(rows(closed)).toBe(3);
+    expect(closed).toContain(`<a href="/admin/clubs/${c.id}?ap=2#agreement">Next</a>`);
+    const second = render({ ap: '2' });
+    expect(second).toContain('<details class="section" id="agreement" open');
+    expect(rows(second)).toBe(1);
+    // Back to page 1 keeps it open; so does choosing how many rows.
+    expect(second).toContain(`<a href="/admin/clubs/${c.id}?ap=1#agreement">Previous</a>`);
+    expect(render({ an: '10' })).toContain('id="agreement" open');
+    // Other tables' links don't open it, unless it is already open.
+    expect(closed).not.toMatch(/href="[^"]*ap=[^"]*#(batches|change-log)"/);
+    expect(render({ ap: '1', lq: 'x' })).toMatch(/<input type="hidden" name="ap" value="1">[^]*name="lq"/);
+    expect(render({})).not.toContain('Not sent yet.');
+    expect(clubPage({ admin: { login: 'a', name: null, csrf: 'x' }, isProduction: false, now: t.clock.now }, c, {
+      batches: [], today: '2026-12-10', agreements: [], live: null, pickups: [], disputed: [], log: [], query: parseClubPageQuery(() => undefined),
+    })).toContain('data-testid="agreement-standing">not sent yet</span>');
   });
 });
 
@@ -281,7 +314,7 @@ describe('AC5: the Club Change Log', () => {
     expect(await log(c.id)).toHaveLength(3);
   });
 
-  it('logs status moves, the meeting, the agreement sent and accepted (never who replied), and the link, each with who did it', async () => {
+  it('logs status moves, the meeting, the agreement sent and accepted (who replied, never the note), and the link, each with who did it', async () => {
     const id = await lead();
     const step = async (f: () => Promise<unknown>) => (tick(), f());
     await step(() => moveClub(t.db, id, 'meeting', t.clock.now));
@@ -304,7 +337,7 @@ describe('AC5: the Club Change Log', () => {
       'meeting/admin {"meetingOn":{"from":null,"to":"2026-12-14"},"meetingTime":{"from":null,"to":"18:30"}}',
       `agreement_sent/admin {"version":${sent}}`,
       'status/admin {"from":"meeting","to":"agreement_sent"}',
-      `agreement_accepted/admin {"version":${sent},"acceptedOn":"2026-12-10"}`,
+      `agreement_accepted/admin {"version":${sent},"acceptedOn":"2026-12-10","acceptedBy":"Jo Treasurer"}`,
       'status/admin {"from":"agreement_sent","to":"active"}',
       'link_welcome/admin {}',
       'link_replaced/admin {}',
@@ -314,7 +347,8 @@ describe('AC5: the Club Change Log', () => {
       'status/admin {"from":"inactive","to":"active"}',
     ]);
     const all = JSON.stringify((await t.db.query('SELECT details FROM club_change_log')).rows);
-    for (const secret of ['Jo', 'phone', '@']) expect(all).not.toContain(secret);
+    // Who replied is logged (decided 10 Dec 2026); the note and every address aren't.
+    for (const secret of ['said yes', 'phone', '@', CONTACT.phone]) expect(all).not.toContain(secret);
   });
 
   it('on the page: newest first, 3 a page, searchable by type and details, one line of JSON, in a box that scrolls', async () => {
@@ -371,7 +405,7 @@ describe('AC5: the Club Change Log', () => {
        VALUES ($1, 1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-12-05T00:00:00Z', 'sam@test.picklemypaddle.com', '[]', '2026-12-06', 'Sam', '2026-12-06T01:00:00Z')`,
       [admin],
     );
-    expect(await migrate(db)).toBe(33);
+    expect(await migrate(db)).toBe(LATEST_VERSION);
     const rows = async (id: string) =>
       (await db.query<{ type: string; actor: string; details: unknown; at: Date }>('SELECT type, actor, details, at FROM club_change_log WHERE club_id = $1 ORDER BY at', [id])).rows
         .map((r) => `${r.type}/${r.actor} ${detailsLine((typeof r.details === 'string' ? JSON.parse(r.details) : r.details) as never)} ${new Date(r.at).toISOString().slice(0, 10)}`);
@@ -383,10 +417,10 @@ describe('AC5: the Club Change Log', () => {
       'link_requested/club {} 2026-12-03',
       'link_batch/system {} 2026-12-04',
       'agreement_sent/admin {"version":1} 2026-12-05',
-      'agreement_accepted/admin {"version":1,"acceptedOn":"2026-12-06"} 2026-12-06',
+      'agreement_accepted/admin {"version":1,"acceptedOn":"2026-12-06","acceptedBy":"Sam"} 2026-12-06', // migration 34
     ]);
     const all = JSON.stringify((await db.query('SELECT details FROM club_change_log')).rows);
-    for (const secret of ['Jo', 'Sam', '@', '0412']) expect(all).not.toContain(secret);
+    for (const secret of ['Jo', '@', '0412']) expect(all).not.toContain(secret);
   });
 
   it('a club’s entries go with it (a lead deleted after 12 months)', async () => {

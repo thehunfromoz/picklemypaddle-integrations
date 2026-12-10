@@ -43,6 +43,14 @@ const clubRow = async (id: string) => (await t.db.query<{ crm_company_id: string
 const writes = () => hs.calls.filter((c) => c.method !== 'GET' && !c.path.endsWith('/search'));
 
 describe(`Clubs in HubSpot (${DB_BACKEND})`, () => {
+  it('a club whose email is on a test domain isn\'t synced (HubSpot refuses the contact)', async () => {
+    await setup();
+    await createClub(t.db, { ...CLUB, name: 'Stand-in PC', billingEmail: 'jo@example.com' }, { isProduction: false, now: t.clock.now });
+    expect(await processCrm(deps)).toMatchObject({ synced: 0, skipped: 1 });
+    expect(await jobs()).toMatchObject([{ state: 'suppressed', last_error: 'test_address' }]);
+    expect(writes()).toEqual([]);
+  });
+
   it('SCRUM-125: a lead\'s enquiry message and preferred times go to its company, and hubspot-setup makes the two properties', async () => {
     await setup();
     expect(hs.properties.get('companies:pmp_club_enquiry_message')).toMatchObject({ label: 'Club enquiry message', fieldType: 'textarea' });

@@ -234,10 +234,10 @@ const moveLabel = (from: ClubStatus, to: ClubStatus): string =>
 
 /** SCRUM-125: the page's tables are paged and scroll both ways; this is what the address asks to see. */
 export const PER_PAGE_CHOICES = [3, 10, 25, 50, 100] as const;
-export const DEFAULT_PER_PAGE = { batches: 10, disputed: 3, log: 3 } as const;
+export const DEFAULT_PER_PAGE = { batches: 10, agreement: 3, disputed: 3, log: 3 } as const;
 type TableKey = keyof typeof DEFAULT_PER_PAGE;
-const PARAMS: Record<TableKey, { page: string; per: string }> = { batches: { page: 'bp', per: 'bn' }, disputed: { page: 'dp', per: 'dn' }, log: { page: 'lp', per: 'ln' } };
-const ANCHORS: Record<TableKey, string> = { batches: 'batches', disputed: 'disputed', log: 'change-log' };
+const PARAMS: Record<TableKey, { page: string; per: string }> = { batches: { page: 'bp', per: 'bn' }, agreement: { page: 'ap', per: 'an' }, disputed: { page: 'dp', per: 'dn' }, log: { page: 'lp', per: 'ln' } };
+const ANCHORS: Record<TableKey, string> = { batches: 'batches', agreement: 'agreement', disputed: 'disputed', log: 'change-log' };
 
 export interface ClubPageQuery {
   page: Record<TableKey, number>;
@@ -246,6 +246,8 @@ export interface ClubPageQuery {
   search: string;
   /** A disputed invoice to show (its page, opened): the Disputed links from the batch rows. */
   invoice: string | null;
+  /** SCRUM-125 UAT: the Agreement section is closed unless its table is being paged. */
+  agreementOpen: boolean;
 }
 
 export function parseClubPageQuery(get: (name: string) => string | undefined): ClubPageQuery {
@@ -259,7 +261,10 @@ export function parseClubPageQuery(get: (name: string) => string | undefined): C
     per[k] = (PER_PAGE_CHOICES as readonly number[]).includes(n) ? n : DEFAULT_PER_PAGE[k];
   }
   const inv = get('inv') ?? '';
-  return { page, per, search: (get('lq') ?? '').trim().slice(0, MAX_LOG_SEARCH), invoice: /^PMP-INV-\d{1,10}$/.test(inv) ? inv : null };
+  return {
+    page, per, search: (get('lq') ?? '').trim().slice(0, MAX_LOG_SEARCH), invoice: /^PMP-INV-\d{1,10}$/.test(inv) ? inv : null,
+    agreementOpen: get(PARAMS.agreement.page) !== undefined || get(PARAMS.agreement.per) !== undefined,
+  };
 }
 
 /** The address of this club's page with some of the query changed, at one of its tables. */
@@ -268,7 +273,8 @@ function clubHref(clubId: string, q: ClubPageQuery, change: { table?: TableKey; 
   for (const k of Object.keys(PARAMS) as TableKey[]) {
     const pg = change.table === k && change.page !== undefined ? change.page : change.table === k && change.per !== undefined ? 1 : q.page[k];
     const per = change.table === k && change.per !== undefined ? change.per : q.per[k];
-    if (pg !== 1) p.set(PARAMS[k].page, String(pg));
+    // The Agreement section's own links always carry its page, so it stays open.
+    if (pg !== 1 || (k === 'agreement' && (change.table === 'agreement' || q.agreementOpen))) p.set(PARAMS[k].page, String(pg));
     if (per !== DEFAULT_PER_PAGE[k]) p.set(PARAMS[k].per, String(per));
   }
   const search = change.search ?? q.search;
@@ -282,7 +288,7 @@ function keepFields(q: ClubPageQuery, except: TableKey | 'search'): Html {
   const out: Html[] = [];
   for (const k of Object.keys(PARAMS) as TableKey[]) {
     // A new search starts at the log's first page.
-    if (q.page[k] !== 1 && k !== except && !(except === 'search' && k === 'log')) out.push(html`<input type="hidden" name="${PARAMS[k].page}" value="${String(q.page[k])}">`);
+    if ((q.page[k] !== 1 || (k === 'agreement' && q.agreementOpen)) && k !== except && !(except === 'search' && k === 'log')) out.push(html`<input type="hidden" name="${PARAMS[k].page}" value="${String(q.page[k])}">`);
     if (q.per[k] !== DEFAULT_PER_PAGE[k] && k !== except) out.push(html`<input type="hidden" name="${PARAMS[k].per}" value="${String(q.per[k])}">`);
   }
   if (q.search && except !== 'search') out.push(html`<input type="hidden" name="lq" value="${q.search}">`);
@@ -394,21 +400,24 @@ function activeSection(ctx: PageContext, club: Club): Html | string {
 }
 
 /** The club agreement: send the live version, and record the reply (SCRUM-94). */
-function agreementSection(ctx: PageContext, club: Club, agreements: ClubAgreement[], live: AgreementVersion | null, today: string): Html | string {
+function agreementSection(ctx: PageContext, club: Club, agreements: ClubAgreement[], live: AgreementVersion | null, today: string, q: ClubPageQuery): Html | string {
   const canSend = club.status === 'meeting' || club.status === 'agreement_sent' || club.status === 'active';
   if (!canSend && agreements.length === 0) return '';
   const waiting = agreements.filter((a) => !a.acceptedOn);
   const sendable = live && !agreements.some((a) => a.version === live.version && a.acceptedOn);
-  return html`<h2>Agreement</h2>
-${
-  agreements.length
-    ? html`<table class="list"><thead><tr><th scope="col">Version</th><th scope="col">Sent</th><th scope="col">To</th><th scope="col">Accepted</th></tr></thead><tbody>${agreements.map(
-        (a) => html`<tr><td>${a.label}</td><td>${when(a.sentAt)}</td><td>${a.sentTo}</td><td>${
-          a.acceptedOn ? html`${calendarDay(a.acceptedOn)}, ${a.acceptedBy}${a.acceptedNote ? html` <span class="small">(${a.acceptedNote})</span>` : ''}` : 'Waiting for “I agree”'
-        }</td></tr>`,
-      )}</tbody></table>`
-    : html`<p class="empty">Not sent yet.</p>`
-}
+  // SCRUM-125 UAT: closed by default, with where things stand on its one line.
+  const accepted = agreements.filter((a) => a.acceptedOn).sort((a, b) => b.version - a.version)[0];
+  const standing = accepted
+    ? `${accepted.label} accepted ${calendarDay(accepted.acceptedOn!)}${waiting.length ? `; ${waiting.map((a) => a.label).join(', ')} waiting for “I agree”` : ''}`
+    : waiting.length ? `${waiting.map((a) => a.label).join(', ')} sent, waiting for “I agree”` : 'not sent yet';
+  const shown = pageOf(agreements, q.per.agreement, q.page.agreement);
+  const table = html`<table class="list" data-testid="agreements"><thead><tr><th scope="col">Version</th><th scope="col">Sent</th><th scope="col">To</th><th scope="col">Accepted</th></tr></thead><tbody>${shown.rows.map(
+    (a) => html`<tr><td>${a.label}</td><td>${when(a.sentAt)}</td><td>${a.sentTo}</td><td>${
+      a.acceptedOn ? html`${calendarDay(a.acceptedOn)}, ${a.acceptedBy}${a.acceptedNote ? html` <span class="small">(${a.acceptedNote})</span>` : ''}` : 'Waiting for “I agree”'
+    }</td></tr>`,
+  )}</tbody></table>`;
+  return html`<details class="section" id="agreement"${q.agreementOpen ? html` open` : ''} data-testid="agreement-section"><summary><h2>Agreement</h2> <span class="small" data-testid="agreement-standing">${standing}</span></summary>
+${agreements.length ? pagedTable(club.id, { ...q, page: { ...q.page, agreement: shown.page } }, 'agreement', 'Agreements sent', table, shown, agreements.length) : html`<p class="empty">Not sent yet.</p>`}
 ${
   canSend && sendable
     ? html`<form method="post" action="/admin/clubs/${club.id}/agreement/send" class="inline">
@@ -433,7 +442,8 @@ ${
   <button type="submit">Record acceptance</button>
 </form></details>`
     : ''
-}`;
+}
+</details>`;
 }
 
 /** The club's private link (SCRUM-95): send it or replace it. What happened to it is in the Change Log (SCRUM-125). */
@@ -542,7 +552,7 @@ ${
 }
 <h2 id="batches">Batches</h2>
 ${batches.length ? pagedTable(club.id, { ...q, page: { ...q.page, batches: shownBatches.page } }, 'batches', 'Batches', batchRows(shownBatches.rows, false, today), shownBatches, batches.length) : html`<p class="empty">No batches yet.</p>`}
-${agreementSection(ctx, club, data.agreements, data.live, today)}
+${agreementSection(ctx, club, data.agreements, data.live, today, q)}
 ${linkSection(ctx, club)}
 ${disputedSection(club, data.disputed, q)}
 ${changeLogSection(club, data.log, q)}`,

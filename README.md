@@ -384,6 +384,10 @@ interface (`src/crm/crm.ts`), with the HubSpot implementation in `src/crm/hubspo
   order at most), which the service runs every 30 s with the email backoff. HubSpot being down
   never blocks an order. Record IDs are kept on the order; a deal deleted in HubSpot is found
   again by reference or recreated.
+- **Test addresses (10 Dec 2026):** an order or club whose email is on a reserved domain (`.test`,
+  `example.com`…, `src/email/reserved.ts`) isn't synced: HubSpot refuses such a contact as an invalid
+  email. Its job is "Not synced" (`test_address`). A refusal records HubSpot's category and error codes
+  (`http:400:VALIDATION_ERROR:INVALID_EMAIL`), never its message, which can hold the address.
 - **Test portal only outside production:** `HUBSPOT_PORTAL_ID` must equal `HUBSPOT_TEST_PORTAL_ID`
   or the service won't start, and before its first write the worker checks the key really
   belongs to that portal (`portal_mismatch` otherwise, and nothing is written).
@@ -768,7 +772,8 @@ members' details, so only the club's name and billing details are held here.
 
 - **Order:** the header and HubSpot line; Pipeline (only while Lead, Meeting arranged or Agreement
   sent); Edit the club's details (collapsed); Make inactive or Reactivate (an inactive club that never
-  agreed is reopened as a lead); Pickup requests; Record a batch received; Batches; Agreement; Club
+  agreed is reopened as a lead); Pickup requests; Record a batch received; Batches; Agreement (UAT: a closed section whose line says where things
+  stand, with a paged table, 3 a page, open while paged: `ap`/`an`); Club
   link; Disputed invoices; Club Change Log.
 - **One details form** (`src/clubs/details.ts`): name, billing, ABN, contact, venue suburb and postcode,
   rough size, Method and notes, one Save. Billing is needed for an Active or Inactive club; a lead gives
@@ -788,7 +793,8 @@ members' details, so only the club's name and billing details are held here.
   details (from and to), Pickup or post method, Status, Meeting, Agreement sent and accepted, and the
   club link (sent, replaced, requested, welcome, and with a batch email). Never a name, an email address
   or a phone number: those, the billing address and the notes are logged as "changed" only, and an
-  agreement's "who replied" and note aren't logged. Searchable by type, who and details. Entries go
+  agreement's note isn't logged. One exception (Attila, 10 Dec 2026 UAT): "Agreement accepted" names who
+  replied (`acceptedBy`; migration 34 added it to the entries already logged). Searchable by type, who and details. Entries go
   with the club (a lead deleted after 12 months). The migration backfilled the enquiry, link events,
   agreements sent and accepted, and each current Method override; earlier status moves and Method
   changes weren't recorded.

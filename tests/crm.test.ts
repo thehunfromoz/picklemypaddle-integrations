@@ -234,6 +234,17 @@ describe(`HubSpot sync (${DB_BACKEND})`, () => {
     expect((await jobs())[0]).toMatchObject({ state: 'suppressed', last_error: 'no_crm' });
   });
 
+  it('an order on a test domain (.test, example.com) isn\'t synced: HubSpot refuses it as an invalid email (10 Dec 2026)', async () => {
+    const deps = await setup();
+    await order('pilot1@pilot.test');
+    await order('someone@example.org');
+    expect(await processCrm(deps)).toMatchObject({ synced: 0, failed: 0, skipped: 2 });
+    expect(await jobs()).toMatchObject([{ state: 'suppressed', last_error: 'test_address' }, { state: 'suppressed', last_error: 'test_address' }]);
+    expect(hs.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    await order('player@test.picklemypaddle.com'); // a real domain still syncs
+    expect(await processCrm(deps)).toMatchObject({ synced: 1 });
+  });
+
   it('resync queues every real order once', async () => {
     const deps = await setup();
     await order();
@@ -245,6 +256,25 @@ describe(`HubSpot sync (${DB_BACKEND})`, () => {
     expect((await jobs()).filter((j) => j.state === 'pending')).toHaveLength(2);
     expect(await processCrm(deps)).toMatchObject({ synced: 2 });
     expect(hs.deals.size).toBe(2);
+  });
+});
+
+describe('HubSpot refusals', () => {
+  it('record HubSpot\'s category and error codes, never its message (which can hold the address)', async () => {
+    const answer = (status: number, body: unknown) => (async () =>
+      new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+    const client = (f: typeof fetch) => hubspotClient(KEY, 'https://api.hubapi.test', f);
+    const invalid = {
+      status: 'error', category: 'VALIDATION_ERROR', correlationId: 'abc',
+      message: 'Property values were not valid: [{"isValid":false,"message":"Email address pilot1@pilot.test is invalid","error":"INVALID_EMAIL","name":"email"}]',
+    };
+    const err = await client(answer(400, invalid)).request('POST', '/crm/v3/objects/contacts').catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'http:400:VALIDATION_ERROR:INVALID_EMAIL', permanent: true });
+    expect(JSON.stringify(err)).not.toContain('pilot.test');
+    await expect(client(answer(409, { category: 'CONFLICT', message: 'Contact already exists. Existing ID: 123' })).request('POST', '/x')).rejects.toMatchObject({ code: 'http:409:CONFLICT' });
+    await expect(client(answer(400, 'not json')).request('POST', '/x')).rejects.toMatchObject({ code: 'http:400' });
+    await expect(client(answer(400, { category: 'lower case or <b>odd</b>' })).request('POST', '/x')).rejects.toMatchObject({ code: 'http:400' });
+    await expect(client(answer(503, {})).request('GET', '/x')).rejects.toMatchObject({ code: 'http:503', permanent: false });
   });
 });
 
