@@ -211,6 +211,11 @@ describe('AC3 and AC4: the Batches and Disputed invoices tables', () => {
     expect(html).toContain('Page 4 of 4');
     // Changing one table's rows keeps the others' choices.
     expect(html).toMatch(/action="\/admin\/clubs\/[^"]+#batches"><input type="hidden" name="ln" value="10"><input type="hidden" name="lq" value="Club">/);
+    // The shared pager (SCRUM-124): the foot, the labelled nav, Previous/Next links that carry this table's parameter names.
+    expect(html).toContain('<div class="table-foot">\n<nav class="pager" aria-label="Batches: pages"><p class="small">Page 4 of 4 · 12 rows</p>');
+    expect(html).toContain(`<li><a href="/admin/clubs/${c.id}?bp=3&amp;bn=3&amp;ln=10&amp;lq=Club#batches">Previous</a></li>`);
+    expect(html).toContain('<li><span aria-current="page">4</span></li>');
+    expect(html).not.toContain('>Next</a></li></ul></nav>\n<form class="list-options" method="get" action="/admin/clubs/' + c.id + '#batches">'); // last page: no Next
     expect(rows(await page(c.id, '?bn=7&bp=x'))).toBe(10); // not a choice: the default
     expect(rows(await page(c.id, '?bp=99'))).toBe(2); // past the end: the last page
   });

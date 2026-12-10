@@ -142,16 +142,16 @@ const FROM = `FROM documents d
 const BUYER = `regexp_replace(lower(COALESCE(d.snapshot::jsonb -> 'buyer' ->> 'name', '')), '\\s+', ' ', 'g')`;
 
 export async function searchDocuments(q: Queryable, query: DocListQuery): Promise<DocumentPage> {
-  const needle = query.search.toLowerCase().replace(/\s+/g, ' ').trim();
+  const needle = query.search.replace(/\s+/g, ' ').trim();
   const where = `WHERE NOT COALESCE(o.is_smoke, false)
         AND d.kind = ANY($1::text[])
         AND ($2::date IS NULL OR d.issued_on >= $2::date)
         AND ($3::date IS NULL OR d.issued_on <= $3::date)
         AND ($4::text = ''
-             OR position($4::text IN lower(d.number)) > 0
-             OR position($4::text IN lower(COALESCE(o.reference, b.reference, ''))) > 0
+             OR position(lower($4::text) IN lower(d.number)) > 0
+             OR position(lower($4::text) IN lower(COALESCE(o.reference, b.reference, ''))) > 0
              -- A customer who was erased is never found by name (the document still carries it, as issued).
-             OR (o.erased_at IS NULL AND position($4::text IN ${BUYER}) > 0))`;
+             OR (o.erased_at IS NULL AND position(lower($4::text) IN ${BUYER}) > 0))`;
   const params = [query.kinds, query.from, query.to, needle];
   const { rows: counted } = await q.query<{ n: number }>(`SELECT count(*)::int AS n ${FROM} ${where}`, params);
   const total = Number(counted[0]?.n ?? 0);

@@ -103,7 +103,7 @@ describe('AC1, AC8: the table', () => {
 });
 
 describe('AC2: newest first, and sorting', () => {
-  it('lists newest first by default, then by number for the same day', async () => {
+  it('lists newest first by default; the same day goes newest issued first', async () => {
     const a = await setup();
     await seed({ number: 'PMP-INV-0001', on: '2026-12-01' });
     await seed({ number: 'PMP-INV-0002', on: '2026-12-03' });
@@ -135,10 +135,16 @@ describe('AC2: newest first, and sorting', () => {
     expect(await by('total', 'desc')).toEqual(['PMP-INV-0002', 'PMP-INV-0001', 'PMP-CN-0001']);
     expect(await by('gst', 'asc')).toEqual(['PMP-CN-0001', 'PMP-INV-0001', 'PMP-INV-0002']);
     expect(await by('gst', 'desc')).toEqual(['PMP-INV-0002', 'PMP-INV-0001', 'PMP-CN-0001']);
-    // A document with no order or batch reference goes last either way.
-    expect((await by('reference', 'asc'))[0]).toBe('PMP-INV-0001');
-    expect((await by('reference', 'desc'))[0]).toBe('PMP-INV-0001');
-    expect((await by('reference', 'asc')).slice(1).sort()).toEqual(['PMP-CN-0001', 'PMP-INV-0002']);
+    // Reference: two documents with references sort both ways, and one with none goes last either way.
+    const second = await placeOrder('Second Buyer', 'second@test.picklemypaddle.com');
+    await seed({ number: 'PMP-INV-0003', kind: 'invoice', total: 100, gst: 9, on: '2026-12-04', order: second });
+    const refs = [order, second].sort();
+    const idOf = async (ref: string) => (await t.db.query<{ number: string }>('SELECT d.number FROM documents d JOIN orders o ON o.id = d.order_id WHERE o.reference = $1', [ref])).rows[0]!.number;
+    const [lo, hi] = [await idOf(refs[0]!), await idOf(refs[1]!)];
+    expect(await by('reference', 'asc')).toEqual([lo, hi, expect.any(String), expect.any(String)]);
+    expect(await by('reference', 'desc')).toEqual([hi, lo, expect.any(String), expect.any(String)]);
+    expect((await by('reference', 'asc')).slice(2).sort()).toEqual(['PMP-CN-0001', 'PMP-INV-0002']);
+    expect((await by('reference', 'desc')).slice(2).sort()).toEqual(['PMP-CN-0001', 'PMP-INV-0002']);
     // The headings link to the sort and reverse the current one.
     const html = await page(a, '?sort=total&dir=asc');
     expect(html).toContain('<th scope="col" class="num" aria-sort="ascending"><a href="/admin/documents?sort=total&amp;dir=desc">Total ▲</a></th>');
