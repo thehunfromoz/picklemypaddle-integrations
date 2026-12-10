@@ -281,3 +281,27 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
   });
   return { active: true, club: { name: club.name }, batches, canPayByCard: opts.canPayByCard, test: !opts.isProduction };
 }
+
+/** SCRUM-130: what the club page says about the link: whether one works, and when it was last sent and replaced. */
+export interface ClubLinkFacts {
+  /** At least one link is still valid (not revoked). */
+  working: boolean;
+  lastSent: Date | null;
+  lastReplaced: Date | null;
+}
+
+export async function clubLinkFacts(q: Queryable, clubId: string): Promise<ClubLinkFacts> {
+  const { rows: t } = await q.query<{ n: number }>('SELECT count(*)::int AS n FROM club_link_tokens WHERE club_id = $1::uuid AND revoked_at IS NULL', [clubId]);
+  const { rows: e } = await q.query<{ kind: string; at: Date }>(
+    `SELECT kind, max(at) AS at FROM club_link_events WHERE club_id = $1::uuid AND kind IN ('sent', 'replaced') GROUP BY kind`,
+    [clubId],
+  );
+  const at = (kind: string) => {
+    const r = e.find((x) => x.kind === kind);
+    return r ? new Date(r.at) : null;
+  };
+  const sent = at('sent');
+  const replaced = at('replaced');
+  // A Replace sends a fresh link too, so "last sent" is the later of the two.
+  return { working: Number(t[0]?.n ?? 0) > 0, lastSent: sent && replaced ? (sent > replaced ? sent : replaced) : sent ?? replaced, lastReplaced: replaced };
+}

@@ -14,7 +14,7 @@ import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, refundQuestionCent
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
-import { LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_LOG_PER_DAY, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay, type LoggedLinkRequest } from '../clubs/link.js';
+import { type ClubLinkFacts, LINK_EVENT_LABELS, LINK_REQUEST_DAYS, LINK_REQUEST_LOG_PER_DAY, LINK_REQUEST_OUTCOME_LABELS, LINK_REQUEST_OUTCOMES, type ClubLinkEvent, type LinkRequestDay, type LoggedLinkRequest } from '../clubs/link.js';
 import { calendarDay, dollars, html, type Html, when } from './html.js';
 import { layout, type Flash, type PageContext } from './pages.js';
 import { pickupRows } from './pickup-pages.js';
@@ -248,6 +248,8 @@ export interface ClubPageQuery {
   invoice: string | null;
   /** SCRUM-125 UAT: the Agreement section is closed unless its table is being paged. */
   agreementOpen: boolean;
+  /** SCRUM-130: just saved a changed contact email: offer to Replace the club link. */
+  replacePrompt: boolean;
 }
 
 export function parseClubPageQuery(get: (name: string) => string | undefined): ClubPageQuery {
@@ -264,6 +266,7 @@ export function parseClubPageQuery(get: (name: string) => string | undefined): C
   return {
     page, per, search: (get('lq') ?? '').trim().slice(0, MAX_LOG_SEARCH), invoice: /^PMP-INV-\d{1,10}$/.test(inv) ? inv : null,
     agreementOpen: get(PARAMS.agreement.page) !== undefined || get(PARAMS.agreement.per) !== undefined,
+    replacePrompt: get('replace') === '1',
   };
 }
 
@@ -447,11 +450,21 @@ ${
 }
 
 /** The club's private link (SCRUM-95): send it or replace it. What happened to it is in the Change Log (SCRUM-125). */
-function linkSection(ctx: PageContext, club: Club): Html | string {
+function linkSection(ctx: PageContext, club: Club, facts: ClubLinkFacts, prompt: boolean): Html | string {
   if (club.status === 'inactive') return html`<h2>Club link</h2>
 <p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`;
   if (club.status !== 'active') return '';
+  const day = (d: Date | null) => (d ? calendarDay(sydneyDate(d)) : 'never');
   return html`<h2>Club link</h2>
+${
+  // SCRUM-130: an offer, never automatic: a save never revokes anything. Only for a working link.
+  prompt && facts.working
+    ? html`<div class="flash warn" role="status" data-testid="replace-prompt">
+<p><strong>A contact’s email changed.</strong> Replace the club link so the old copy stops working? Anyone who still has it, such as someone who has left the committee, can see the club’s batches and invoices and ask for pickups.</p>
+<form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
+</div>`
+    : ''
+}
 <p class="small">The club’s private page, /club#…, shows its batches, invoices and when to expect each batch back. It goes to ${
     [club.billingEmail, club.contactEmail].filter((e, i, a) => e && a.indexOf(e) === i).join(' and ') || 'the club’s contacts'
   }. Clubs can ask for it again from that page.</p>
@@ -459,7 +472,8 @@ function linkSection(ctx: PageContext, club: Club): Html | string {
 <form method="post" action="/admin/clubs/${club.id}/link/send" class="inline">${csrfField(ctx)}<button type="submit" class="secondary">Send club link</button></form>
 <form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
 </div>
-<p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person.</p>`;
+<p class="small">Replace stops every earlier link at once and emails a new one: use it if a link has gone to the wrong person, and when the committee changes, and at least once a year.</p>
+<p class="small" data-testid="link-dates">Last sent: ${day(facts.lastSent)}. Last replaced: ${day(facts.lastReplaced)}.</p>`;
 }
 
 /** SCRUM-125: one row per disputed invoice; opening it shows its notes and the reasons (for Attila only). */
@@ -508,6 +522,8 @@ export interface ClubPageData {
   pickups: PickupRequest[];
   disputed: DisputedInvoice[];
   log: ChangeEntry[];
+  /** SCRUM-130: whether the club's link works and when it was last sent and replaced. */
+  link?: ClubLinkFacts;
   query: ClubPageQuery;
 }
 
@@ -553,7 +569,7 @@ ${
 <h2 id="batches">Batches</h2>
 ${batches.length ? pagedTable(club.id, { ...q, page: { ...q.page, batches: shownBatches.page } }, 'batches', 'Batches', batchRows(shownBatches.rows, false, today), shownBatches, batches.length) : html`<p class="empty">No batches yet.</p>`}
 ${agreementSection(ctx, club, data.agreements, data.live, today, q)}
-${linkSection(ctx, club)}
+${linkSection(ctx, club, data.link ?? { working: false, lastSent: null, lastReplaced: null }, q.replacePrompt)}
 ${disputedSection(club, data.disputed, q)}
 ${changeLogSection(club, data.log, q)}`,
   );

@@ -133,6 +133,8 @@ export interface TemplateContext {
     reference: string; method: 'pickup' | 'post'; paddles: number; on: string; turnaroundDays: number; expectedBackBy: string | null;
     /** SCRUM-96: the day the club says it posted the box, and why Attila rejected it (club_posted). */
     postedOn?: string | null; cancelReason?: string | null;
+    /** SCRUM-130: the club's own announcement of the box, and the tracking number it gave (for the note to its contacts). */
+    announced?: boolean; tracking?: string | null;
   };
   /**
    * SCRUM-96: a pickup request. For the club's email: what happened to it (accepted with the date,
@@ -146,6 +148,9 @@ export interface TemplateContext {
     window: string | null;
     turnaroundDays: number | null;
     reason: string | null;
+    /** SCRUM-130: the days and times the club asked for (for the note to its contacts that a request was made). */
+    preferredDays?: string[];
+    windows?: string[];
   };
   /** SCRUM-93 alert: the club was already on file, so this is a second enquiry. */
   duplicate?: boolean;
@@ -630,12 +635,28 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
     }
 
     case 'club_pickup': {
-      // SCRUM-96: to the club's contacts when Attila accepts, rejects or cancels a pickup. No email on the request itself.
+      // SCRUM-96: to the club's contacts when Attila accepts, rejects or cancels a pickup. SCRUM-130: and a note when
+      // the request is made, so a link in the wrong hands is noticed (no link, no token, never the club's own note).
       const club = need(ctx, 'club', name);
       const p = need(ctx, 'pickup', name);
       const hi = { p: `Hi ${need(ctx, 'firstName', name)},` };
       const sign = { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' };
       const page = { p: 'Your club page shows your pickups, and your batches once we have them.' };
+      if (p.event === 'requested') {
+        const days = (p.preferredDays ?? []).map(longDate).join(', ');
+        const times = (p.windows ?? []).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(', ');
+        return {
+          customer: true,
+          subject: `Pickup request ${p.reference} received`,
+          blocks: [
+            hi,
+            { p: `Someone has asked us, from ${club.name}’s club page, to pick up the club’s paddles. This note is for your records: nothing else is needed from you.` },
+            { kv: [['Request', p.reference], ['Paddles (roughly)', String(p.paddles)], ['Days asked for', days], ['Times', times]] },
+            { p: 'We’ll reply with a confirmed date and time. If this wasn’t you, or someone you expect to have the club link, reply to this email and we’ll replace the link so older copies stop working.' },
+            sign,
+          ],
+        };
+      }
       if (p.event === 'accepted') {
         if (!p.on || !p.window) throw new Error(`template ${name} needs the pickup's date and window`);
         const on = longDate(p.on);
@@ -680,7 +701,7 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
           ],
         };
       }
-      throw new Error(`template ${name} needs an accepted, rejected or cancelled pickup`);
+      throw new Error(`template ${name} needs a requested, accepted, rejected or cancelled pickup`);
     }
 
     case 'alert_club_pickup': {
@@ -697,10 +718,24 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
     }
 
     case 'club_posted': {
-      // SCRUM-96: to the club's contacts when Attila rejects a box the club said it had posted.
+      // SCRUM-96: to the club's contacts when Attila rejects a box the club said it had posted. SCRUM-130: and a note
+      // when the club announces one (no link, no token, never the club's own note).
       const club = need(ctx, 'club', name);
       const b = need(ctx, 'batchReceived', name);
       const posted = b.postedOn ? ` on ${longDate(b.postedOn)}` : '';
+      if (b.announced) {
+        return {
+          customer: true,
+          subject: `Box ${b.reference} announced`,
+          blocks: [
+            { p: `Hi ${need(ctx, 'firstName', name)},` },
+            { p: `Someone has told us, from ${club.name}’s club page, that the club posted us a box of ${b.paddles} ${paddleWord(b.paddles)}${posted}. This note is for your records: nothing else is needed from you.` },
+            { kv: [['Batch', b.reference], ['Paddles', String(b.paddles)], ...(b.postedOn ? [['Posted on', longDate(b.postedOn)] as [string, string]] : []), ...(b.tracking ? [['Tracking number', b.tracking] as [string, string]] : [])] },
+            { p: 'We’ll email you when it arrives. If this wasn’t you, or someone you expect to have the club link, reply to this email and we’ll replace the link so older copies stop working.' },
+            { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
+          ],
+        };
+      }
       return {
         customer: true,
         subject: `Batch ${b.reference}: about the box you posted`,

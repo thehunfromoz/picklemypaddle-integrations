@@ -7,6 +7,7 @@
  *   pnpm exec tsx tests/e2e/server.ts    (playwright.config.ts starts it)
  */
 import { serve } from '@hono/node-server';
+import { createHash } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -60,6 +61,16 @@ for (const [project, reference] of [['desktop', 'PMPR-DESKT'], ['phone', 'PMPR-P
      VALUES ($1, $2, 'requested', 12, ARRAY[$3]::date[], ARRAY['morning']::text[], 'Courts 3 and 4', now(), now())`,
     [reference, club.id, soon],
   );
+}
+// SCRUM-130: an Active club per browser project whose club link already works (a token, as a delivered link email leaves).
+for (const project of ['desktop', 'phone']) {
+  const club = await createClub(
+    t.db,
+    { name: `E2E Link ${project}`, billingName: 'Jo Treasurer', billingEmail: 'jo@test.picklemypaddle.com', billingAddress: '1 Court St', abn: null, notes: null },
+    { isProduction: false, now: new Date() },
+  );
+  await t.db.query('INSERT INTO club_link_tokens (club_id, token_hash, created_at) VALUES ($1, $2, now())', [club.id, createHash('sha256').update(`e2e-link-${project}`).digest()]);
+  await t.db.query(`INSERT INTO club_link_events (club_id, kind, at) VALUES ($1, 'sent', now())`, [club.id]);
 }
 // SCRUM-93: one lead per browser project (desktop, phone) for the pipeline walk-through.
 for (const project of ['desktop', 'phone']) {

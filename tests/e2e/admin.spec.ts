@@ -395,6 +395,27 @@ test('the club link counters open from one line and close with the Close button'
 });
 
 // SCRUM-96: a club's pickup request, answered from the Pickups page on a desktop and a phone.
+// SCRUM-130: a changed contact email offers to Replace the club link; Replace says when it happened.
+test('a changed billing email offers to replace the club link, and Replace is dated', async ({ page }, testInfo) => {
+  await page.goto('/admin/clubs');
+  await page.getByRole('link', { name: `E2E Link ${testInfo.project.name}` }).click();
+  await expect(page.getByTestId('link-dates')).toContainText('Last replaced: never');
+  await expect(page.getByTestId('replace-prompt')).toHaveCount(0);
+
+  await summary(page, 'Edit the club’s details').click();
+  await page.getByLabel('Billing email (invoices go here)').fill(`pat-${testInfo.project.name}@example.com`);
+  await page.getByTestId('club-details').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('status').first()).toHaveText('Club details saved.');
+  const prompt = page.getByTestId('replace-prompt');
+  await expect(prompt).toContainText('A contact’s email changed');
+  await axe(page);
+  await prompt.getByRole('button', { name: 'Replace club link' }).click();
+  await expect(page.getByRole('status').first()).toContainText('Replaced: every earlier club link');
+  await expect(page.getByTestId('replace-prompt')).toHaveCount(0);
+  await expect(page.getByTestId('link-dates')).not.toContainText('Last replaced: never');
+  await axe(page);
+});
+
 test('accepts a pickup request from the Pickups page', async ({ page }, testInfo) => {
   const reference = testInfo.project.name === 'phone' ? 'PMPR-PHANE' : 'PMPR-DESKT';
   await page.goto('/admin');

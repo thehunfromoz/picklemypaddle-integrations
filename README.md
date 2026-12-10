@@ -742,9 +742,18 @@ members' details, so only the club's name and billing details are held here.
   from 3 business days ahead (agreement 4.1; NSW holidays skipped) up to 56 days out, Morning /
   Afternoon / Evening, and a note of up to 1000 characters. At most 3 open (waiting or confirmed) per
   club; the club row is locked while a request is added, so two at once can't pass the cap.
-- **Emails:** Attila gets `alert_club_pickup` (reference and admin link only). The club gets nothing
-  for the request itself: its page shows it at once as "Waiting for us". When Attila accepts, rejects
-  or cancels, `club_pickup` goes to each of the club's contacts (billing and enquiry contact, once each).
+- **Emails:** Attila gets `alert_club_pickup` (reference and admin link only). **SCRUM-130:** each of
+  the club's contacts (billing and enquiry contact, once each) also gets a `club_pickup` note that a
+  request was made (reference, roughly how many paddles, the days and times asked for, and "if this
+  wasn't you, reply and we'll replace the link"); never a link, a token or the club's own note, so a
+  link in the wrong hands is noticed quickly. A refused request sends nothing. The page shows the
+  request at once as "Waiting for us". When Attila accepts, rejects or cancels, `club_pickup` goes to
+  the same contacts again.
+- **A posted box (SCRUM-130):** announcing one sends Attila `alert_club_posted` and the contacts a
+  `club_posted` note (batch, count, posting day, tracking number; same rules).
+- **Replacing the club link (SCRUM-130):** saving a changed billing or enquiry email on an Active club
+  with a working link offers a Replace button on the club page (never automatic: a save revokes
+  nothing). The Club link section says when the link was last sent and last replaced.
 - **Admin:** Pickups (menu) lists requests to answer, then confirmed ones; each request's page has
   Accept (date, the window as Attila types it, the batch's turnaround: default 10, 1 to 65), Reject
   (a reason the club sees as typed) and, once confirmed, Cancel (optional reason). A club's page

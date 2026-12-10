@@ -88,7 +88,7 @@ export async function postBlock(q: Queryable, clubId: string): Promise<PostBlock
 
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === '23505';
 
-/** The club says it has posted a box: an Expected batch, and Attila's alert. No email to the club. */
+/** The club says it has posted a box: an Expected batch, Attila's alert, and a note to the club's contacts. */
 export async function announcePostedBox(db: Db, clubId: string, value: ValidPosted, now: Date): Promise<{ reference: string }> {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
@@ -106,6 +106,8 @@ export async function announcePostedBox(db: Db, clubId: string, value: ValidPost
         );
         await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [clubId, now]);
         await enqueueClubEmail(q, clubId, 'alert_club_posted', now, { batchId: String(rows[0]!.id) });
+        // SCRUM-130: both contacts are told, so a link in the wrong hands is noticed quickly. No link, token or note.
+        await enqueueClubContactsEmail(q, clubId, 'club_posted', now, { batchId: String(rows[0]!.id), boxEvent: 'announced' });
         return { reference };
       });
     } catch (err) {

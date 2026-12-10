@@ -225,7 +225,7 @@ function newPickupReference(): string {
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === '23505';
 
 /**
- * Records a club's pickup request and queues Attila's alert, in one transaction. The club row is
+ * Records a club's pickup request, queues Attila's alert and tells the club's contacts, in one transaction. The club row is
  * locked first, so two requests at once can't both get past the open-request cap.
  */
 export async function requestPickup(db: Db, clubId: string, value: ValidPickup, now: Date): Promise<{ reference: string }> {
@@ -248,6 +248,8 @@ export async function requestPickup(db: Db, clubId: string, value: ValidPickup, 
         );
         await q.query('UPDATE clubs SET last_activity_at = $2 WHERE id = $1::uuid', [clubId, now]);
         await enqueueClubEmail(q, clubId, 'alert_club_pickup', now, { pickupReference: reference });
+        // SCRUM-130: both contacts are told, so a link in the wrong hands is noticed quickly. No link, token or note.
+        await enqueueClubContactsEmail(q, clubId, 'club_pickup', now, { pickupReference: reference, pickupEvent: 'requested' });
         return { reference };
       });
     } catch (err) {
