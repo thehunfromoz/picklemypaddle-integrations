@@ -7,6 +7,7 @@
 import type { BatchStatus } from '../clubs/model.js';
 import type { OrderStatus } from '../orders/model.js';
 import type { ListedOrder } from './data.js';
+import { ROWS_CHOICES } from './table.js';
 
 /** A batch counts under the closest order status in the status filters (decided 8 Dec 2026). */
 export const BATCH_UNDER: Record<BatchStatus, OrderStatus> = {
@@ -51,7 +52,7 @@ export type ListRow =
 
 export const SORT_KEYS = ['type', 'reference', 'name', 'paddles', 'status', 'created', 'last'] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
-export const PAGE_SIZES = [10, 25, 50, 100] as const;
+export const PAGE_SIZES = ROWS_CHOICES;
 export const MAX_SEARCH = 100;
 
 export interface ListQuery {
@@ -146,9 +147,4 @@ export function sortRows(
   return [...rows].sort((a, b) => sign * by[sort](a, b) || b.createdAt.getTime() - a.createdAt.getTime() || text(a.reference, b.reference));
 }
 
-/** One page of rows; a page past the end shows the last page. */
-export function pageOf<T>(rows: readonly T[], size: number, page: number): { rows: T[]; page: number; pages: number } {
-  const pages = Math.max(1, Math.ceil(rows.length / size));
-  const p = Math.min(page, pages);
-  return { rows: rows.slice((p - 1) * size, p * size), page: p, pages };
-}
+export { pageOf } from './table.js';

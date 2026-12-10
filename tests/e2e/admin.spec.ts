@@ -106,10 +106,14 @@ test('the Orders table: who-boxes, search and rows per page', async ({ page }) =
   await expect(page.getByTestId('who-clubs')).toBeChecked();
 
   await page.getByTestId('order-search').fill(reference.slice(4).toLowerCase());
-  await page.getByTestId('page-size').selectOption('25');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page.locator('table.orders a.ref')).toHaveText([reference]);
+  // SCRUM-124: Rows is at the foot of the table, like every admin table, and keeps the search.
+  await page.getByTestId('page-size').selectOption('25');
+  await page.getByTestId('page-size').locator('xpath=ancestor::form').getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('table.orders a.ref')).toHaveText([reference]);
   await expect(page.getByTestId('page-size')).toHaveValue('25');
+  await expect(page.getByTestId('order-search')).toHaveValue(reference.slice(4).toLowerCase());
 
   await page.getByTestId('who-individuals').uncheck();
   await page.getByRole('button', { name: 'Apply' }).click();

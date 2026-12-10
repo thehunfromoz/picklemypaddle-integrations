@@ -21,7 +21,7 @@ import { pickupRows } from './pickup-pages.js';
 import type { PickupRequest } from '../clubs/pickups.js';
 import { ACTOR_LABELS, CHANGE_TYPE_LABELS, detailsLine, matchesLogSearch, MAX_LOG_SEARCH, type ChangeEntry } from '../clubs/change-log.js';
 import { detailsFormOf, type DetailsForm } from '../clubs/details.js';
-import { pageOf } from './order-list.js';
+import { pageOf, ROWS_CHOICES, tableBlock } from './table.js';
 import { MAX_WRITE_OFF_REASON, type DisputedInvoice, type InvoiceLineStanding, type WriteOff } from '../clubs/write-offs.js';
 
 const csrfField = (ctx: PageContext) => html`<input type="hidden" name="_csrf" value="${ctx.admin.csrf}">`;
@@ -233,7 +233,7 @@ const moveLabel = (from: ClubStatus, to: ClubStatus): string =>
   to === 'inactive' ? 'Not going ahead (Inactive)' : from === 'inactive' ? 'Reopen as a lead' : FORWARD[from] === to ? `Move to ${STATUS_LABELS[to]}` : `Back to ${STATUS_LABELS[to]}`;
 
 /** SCRUM-125: the page's tables are paged and scroll both ways; this is what the address asks to see. */
-export const PER_PAGE_CHOICES = [3, 10, 25, 50, 100] as const;
+export const PER_PAGE_CHOICES = ROWS_CHOICES;
 export const DEFAULT_PER_PAGE = { batches: 10, agreement: 3, disputed: 3, log: 3 } as const;
 type TableKey = keyof typeof DEFAULT_PER_PAGE;
 const PARAMS: Record<TableKey, { page: string; per: string }> = { batches: { page: 'bp', per: 'bn' }, agreement: { page: 'ap', per: 'an' }, disputed: { page: 'dp', per: 'dn' }, log: { page: 'lp', per: 'ln' } };
@@ -295,23 +295,13 @@ function keepFields(q: ClubPageQuery, except: TableKey | 'search'): Html {
   return html`${out}`;
 }
 
-/**
- * A table in a box that scrolls both ways (focusable, so a keyboard can scroll it too), its pager and
- * how many rows a page shows: plain links and a GET form, so it works without the script.
- */
+/** A club-page table in the shared pattern (src/admin/table.ts): this club's address, anchor and parameter names. */
 function pagedTable(clubId: string, q: ClubPageQuery, key: TableKey, label: string, table: Html, shown: { page: number; pages: number }, total: number): Html {
-  const pageLink = (n: number, text: string = String(n)) =>
-    n === shown.page ? html`<li><span aria-current="page">${text}</span></li>` : html`<li><a href="${clubHref(clubId, q, { table: key, page: n })}">${text}</a></li>`;
-  const numbers = Array.from({ length: shown.pages }, (_, i) => i + 1).filter((n) => shown.pages <= 9 || n === 1 || n === shown.pages || Math.abs(n - shown.page) <= 2);
-  return html`<div class="scroll" role="region" aria-label="${label}" tabindex="0" data-testid="${key}-scroll">${table}</div>
-<div class="table-foot">
-<nav class="pager" aria-label="${label}: pages"><p class="small">Page ${shown.page} of ${shown.pages} · ${total} ${total === 1 ? 'row' : 'rows'}</p>
-${shown.pages > 1 ? html`<ul>${shown.page > 1 ? pageLink(shown.page - 1, 'Previous') : ''}${numbers.map((n) => pageLink(n))}${shown.page < shown.pages ? pageLink(shown.page + 1, 'Next') : ''}</ul>` : ''}</nav>
-<form class="list-options" method="get" action="/admin/clubs/${clubId}#${ANCHORS[key]}">${keepFields(q, key)}
-  <label>Rows <select name="${PARAMS[key].per}" aria-label="${label}: rows per page" data-testid="${key}-rows">${PER_PAGE_CHOICES.map((n) => html`<option value="${n}"${n === q.per[key] ? ' selected' : ''}>${n}</option>`)}</select></label>
-  <button type="submit" class="secondary">Show</button>
-</form>
-</div>`;
+  return tableBlock({
+    label, id: key, table, shown, total,
+    pageHref: (n) => clubHref(clubId, q, { table: key, page: n }),
+    rows: { action: `/admin/clubs/${clubId}#${ANCHORS[key]}`, name: PARAMS[key].per, value: q.per[key], hidden: keepFields(q, key) },
+  });
 }
 
 /** SCRUM-125: the details, contact, venue, size and Method, in one form with one Save. */
