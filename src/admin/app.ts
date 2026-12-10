@@ -67,8 +67,8 @@ import { liveAgreement } from '../clubs/agreement-versions.js';
 import { agreementsOfClub, agreementStandings, BULK_SKIP_REASONS, recordAcceptance, sendAgreement, sendAgreementToClubs, type BulkSkip } from '../clubs/agreements.js';
 import { linkEvents, linkRequestCounts, linkRequestLog, sendClubLink } from '../clubs/link.js';
 import { moveClub, setFulfilmentOverride, setMeeting, setVenue } from '../clubs/leads.js';
-import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, recordClubRefund, refundsOfInvoice } from '../clubs/payments.js';
-import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffCapacity, writeOffInvoiceLines, writeOffsOfInvoice } from '../clubs/write-offs.js';
+import { flaggedCardPayments, paymentsOfInvoice, recordClubPayment, markRefundsOwedAgain, parseRefundIds, recordClubRefund, refundQuestionCents, refundsOfInvoice, undecidedRefundIds } from '../clubs/payments.js';
+import { disputedClubIds, disputedInvoices, invoiceLineStandings, writeOffCapacity, writeOffInvoiceLines, writeOffsOfInvoice, writeOffSuggestion } from '../clubs/write-offs.js';
 import {
   batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, updateClub, validateClub,
   type Club, type ClubInput,
@@ -152,6 +152,7 @@ const DONE: Record<string, string> = {
   payment_recorded: 'Payment recorded.',
   payment_paid: 'Payment recorded: the invoice is paid in full and the batch is Paid.',
   refund_recorded: 'Refund recorded. The balance below now counts it.',
+  owed_again: 'Noted: the club owes this again. It stays owing until it is paid.',
   written_off: 'Written off: the adjustment note is issued and emailed to the club. The balance below counts it.',
   pickup_accepted: 'Accepted: the club’s contacts are emailed within a minute.',
   pickup_rejected: 'Rejected: the club’s contacts are emailed within a minute.',
@@ -831,6 +832,15 @@ export function createAdminApp(deps: AdminDeps) {
           capacityCents: await writeOffCapacity(deps.db, batch.invoice.id),
         }
       : undefined;
+    // SCRUM-116 UAT: "Write off the refunded A$x" opens the write-off form with that amount filled in.
+    if (pays && batch.invoice && c.req.query('writeOff') === 'refund') {
+      const cents = refundQuestionCents(batch.invoice.balanceCents, pays.refunds);
+      // Only for the refunds the question showed; if they have changed, the form opens empty, as usual.
+      const ids = parseRefundIds(c.req.query('refunds'));
+      if (cents && ids.length && ids.sort().join(',') === undecidedRefundIds(pays.refunds).sort().join(',')) {
+        Object.assign(pays, { suggestion: await writeOffSuggestion(deps.db, batch.invoice.id, cents), suggestionRefundIds: ids });
+      }
+    }
     return c.html(batchPage(ctx(c), batch, sydneyDate(now()), flash, await batchEmails(deps.db, batch.id), pays, await returnPostageFacts(deps.db, batch, now())), status);
   };
   app.get('/admin/batches/:ref', async (c) => batchPageFor(c, c.req.param('ref'), flashOf(c)));
@@ -967,8 +977,23 @@ export function createAdminApp(deps: AdminDeps) {
       amounts.set(Number(m[1]), parseAmount(value.trim().replace(/^A?\$/, '').replace(/,/g, '')) ?? NaN);
     }
     try {
-      await writeOffInvoiceLines(deps.db, { batchReference: reference, amounts, reason: field(body, 'reason') ?? '', by: c.get('admin').login, now: now(), seller: deps.seller ?? DEFAULT_SELLER });
+      await writeOffInvoiceLines(deps.db, {
+        batchReference: reference, amounts, reason: field(body, 'reason') ?? '', by: c.get('admin').login, now: now(), seller: deps.seller ?? DEFAULT_SELLER,
+        forRefundIds: parseRefundIds(field(body, 'forRefunds')),
+      });
       return c.redirect(`/admin/batches/${reference}?done=written_off`, 303);
+    } catch (err) {
+      if (!(err instanceof ClubError)) throw err;
+      return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);
+    }
+  });
+  // SCRUM-116 UAT: a refund left money owing and Attila says the club owes it again (not a concession).
+  app.post('/admin/batches/:ref/refunds/owed-again', async (c) => {
+    const reference = c.req.param('ref');
+    if (!(await findBatch(deps.db, reference))) return c.html(notFoundPage(ctx(c), 'No such batch.'), 404);
+    try {
+      await markRefundsOwedAgain(deps.db, { batchReference: reference, refundIds: parseRefundIds(field(await c.req.parseBody(), 'refunds')), by: c.get('admin').login, now: now() });
+      return c.redirect(`/admin/batches/${reference}?done=owed_again`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return batchPageFor(c, reference, { kind: 'error', text: err.message }, 400);

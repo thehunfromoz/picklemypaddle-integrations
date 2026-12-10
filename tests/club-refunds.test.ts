@@ -105,7 +105,7 @@ describe('decisions 1 to 3: a card refund in Stripe reopens the balance', () => 
     for (const path of ['/admin/batches', `/admin/clubs/${clubId}`]) {
       const html = await (await admin.get(path)).text();
       expect(html).toContain(batch.reference);
-      expect(html).not.toMatch(/>Paid(: to return)?</);
+      expect(html).not.toMatch(/class="badge[^"]*">Paid(: to return)?</); // the status badge (the batch rows also have a Paid column, SCRUM-116 UAT)
     }
 
     // Attila is told once, with what was done.

@@ -417,13 +417,31 @@ test('writes off part of a club invoice, then records a payment and a refund', a
   await expect(page.getByTestId('balance')).toContainText('Owing after a refund: A$5');
   await expect(page.locator('h1 .badge').first()).toHaveText('Invoiced');
 
+  // SCRUM-116 UAT: owing only because of the refund, so the page asks. A concession: write the A$5 off,
+  // with the form already filled in; the balance is settled.
+  await expect(page.getByTestId('refund-question')).toContainText('A$5 is owing because money was paid back to the club.');
+  await page.getByTestId('write-off-refund').click();
+  await expect(page.getByLabel(/Write off from: Paddle re-grit/)).toHaveValue('5.00');
+  await page.getByLabel(/^Reason/).fill('The A$5 refund was goodwill');
+  await page.getByRole('button', { name: 'Write off and issue the note' }).click();
+  await expect(page.getByTestId('balance')).toContainText('Paid in full.');
+  await expect(page.getByTestId('refund-question')).toHaveCount(0);
+
   // The Clubs list marks the club; its page lists the disputed invoice with the reason.
   await page.goto('/admin/clubs');
   const row = page.locator('tr', { has: page.getByRole('link', { name }) });
   await expect(row.getByTestId('disputed-mark')).toBeVisible();
   await row.getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { name: 'Disputed invoices' })).toBeVisible();
-  await expect(page.getByTestId('disputed-invoice')).toContainText('charged A$88');
+  await expect(page.getByTestId('disputed-invoice')).toContainText('charged A$83');
+  // The batch row: what was invoiced, written off, charged and paid, and a link to the dispute.
+  const batchRow = page.getByTestId('batch-rows').locator('tbody tr').first();
+  await expect(batchRow).toContainText('A$108');
+  await expect(batchRow).toContainText('A$25');
+  await expect(batchRow).toContainText('A$83');
+  await batchRow.getByRole('link', { name: 'Disputed' }).click();
+  await expect(page).toHaveURL(/#disputed-PMP-INV-\d+$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
 // SCRUM-121: Documentation in the ☰ menu → a guide → a page, with its images, on a desktop and a phone-sized screen.

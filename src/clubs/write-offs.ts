@@ -22,7 +22,7 @@ import { enqueueBatchEmail } from '../email/outbox.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 import { GST_PERCENT } from '../pricing/terms.js';
 import { ClubError } from './clubs.js';
-import { invoiceBalance, settleInvoice } from './payments.js';
+import { decideRefunds, invoiceBalance, settleInvoice } from './payments.js';
 
 export const MAX_WRITE_OFF_REASON = 500;
 
@@ -61,6 +61,27 @@ export async function invoiceLineStandings(q: Queryable, invoiceId: string): Pro
   return snap.lines
     .map((l, index) => ({ index, description: l.description, amountCents: l.amountCents, writtenOffCents: off.get(index) ?? 0, remainingCents: l.amountCents - (off.get(index) ?? 0) }))
     .filter((l) => l.amountCents > 0);
+}
+
+/**
+ * SCRUM-116 UAT: a write-off of `owingCents` (what the club owes, GST included), spread over the
+ * invoice's lines in order as the write-off form takes it: before GST once registered, each line up to
+ * what is left of it, the whole up to what the invoice can still take. For the batch page's
+ * "Write off the refunded A$x".
+ */
+export async function writeOffSuggestion(q: Queryable, invoiceId: string, owingCents: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  const { rows } = await q.query<{ snapshot: string }>(`SELECT snapshot FROM documents WHERE id = $1 AND kind = 'invoice'`, [invoiceId]);
+  if (!rows[0] || owingCents <= 0) return out;
+  const exclusive = (JSON.parse(rows[0].snapshot) as DocumentSnapshot).treatment === 'gst_exclusive';
+  let left = Math.min(exclusive ? Math.round((owingCents * 100) / (100 + GST_PERCENT)) : owingCents, await writeOffCapacity(q, invoiceId));
+  for (const line of await invoiceLineStandings(q, invoiceId)) {
+    if (left <= 0) break;
+    const take = Math.min(line.remainingCents, left);
+    if (take > 0) out.set(line.index, take);
+    left -= take;
+  }
+  return out;
 }
 
 /** What an invoice can still be written off by in all: its amount before GST (its total before registration) less the notes so far. */
@@ -141,7 +162,11 @@ export async function disputedClubIds(q: Queryable): Promise<Set<string>> {
  */
 export async function writeOffInvoiceLines(
   db: Db,
-  args: { batchReference: string; amounts: Map<number, number>; reason: string; by: string; now: Date; seller: Seller },
+  args: {
+    batchReference: string; amounts: Map<number, number>; reason: string; by: string; now: Date; seller: Seller;
+    /** SCRUM-116 UAT: "Write off the refunded A$x": the refunds this write-off settles, as the page showed them. */
+    forRefundIds?: string[];
+  },
 ): Promise<{ noteId: string; noteNumber: string; balanceCents: number }> {
   const reason = args.reason.replace(/\r\n?/g, '\n').trim();
   if (!reason) throw new ClubError('reason_needed', 'Give the reason for the write-off (it is kept for you only; the club never sees it).');
@@ -196,7 +221,13 @@ export async function writeOffInvoiceLines(
       const lines = wanted
         .sort(([a], [z]) => a - z)
         .map(([index, cents]) => ({ description: `Adjustment to: ${standings.get(index)!.description}`, quantity: 1, unitCents: cents, amountCents: cents }));
-      const snap = adjustmentNoteSnapshot(number, issuedOn, invoice, lines, { subtotalCents: sub, gstCents: gst }, args.seller);
+      // SCRUM-116 UAT: a later note lists the earlier ones on the invoice and the total credited.
+      const { rows: earlier } = await q.query<{ number: string; issued_on: string; total_cents: number }>(
+        `SELECT number, issued_on::text AS issued_on, total_cents FROM documents WHERE refers_to = $1 AND kind = 'credit_note' ORDER BY id`,
+        [b.invoice_id],
+      );
+      const snap = adjustmentNoteSnapshot(number, issuedOn, invoice, lines, { subtotalCents: sub, gstCents: gst }, args.seller,
+        earlier.map((n) => ({ number: n.number, issuedOn: n.issued_on, totalCents: Number(n.total_cents) })));
       const noteId = await issueDocument(q, snap, { batchId: b.batch_id, refersTo: b.invoice_id, now: args.now });
       for (const [index, cents] of wanted) {
         const line = standings.get(index)!;
@@ -205,6 +236,10 @@ export async function writeOffInvoiceLines(
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [b.invoice_id, noteId, index, line.description, line.amountCents, cents, reason, args.now, args.by],
         );
+      }
+      // The refunds it was for are decided, so the batch page stops asking (even if money is still owing).
+      if (args.forRefundIds?.length) {
+        await decideRefunds(q, { documentId: b.invoice_id, refundIds: args.forRefundIds, decision: 'written_off', noteId, by: args.by, now: args.now });
       }
       await settleInvoice(q, b.invoice_id, b.batch_id, args.now);
       await enqueueClubCrmSync(q, b.club_id, args.now); // HubSpot's deal is for what the club is charged now

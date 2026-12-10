@@ -513,6 +513,22 @@ members' details, so only the club's name and billing details are held here.
   overpayment to refund. HubSpot's deal amount is what the club is charged. Write-offs are never
   edited or deleted (a trigger). The note's wording is `[To confirm with the accountant]` before the
   first real one goes to a club (tracked in SCRUM-116, not in the document).
+- **After SCRUM-116's UAT (10 Dec 2026):**
+  - A note issued after others on the same invoice lists them (number, date, amount, a link) and
+    "Total credited on this invoice", frozen in its snapshot (`earlierNotes`, `totalCreditedCents`).
+    First notes, and notes issued before this, have neither. Its email shows "Credit on this note",
+    each earlier note, the total credited and what is owing. A note's emailed link also opens the
+    other notes on the same invoice, and nothing else.
+  - Batch rows (a club's page, Open batches) show invoiced, written off, charged, paid (less money
+    paid back) and owing; a disputed invoice has a **Disputed** link to its entry on the club's page.
+  - An invoice written off in full with nothing paid reads **Settled**, not Paid: admin, the Orders
+    page and the club's page. The status is still `paid` and HubSpot still Closed won.
+  - Money owing only because of a refund: the batch page asks. **Write off the refunded A$x** opens
+    the write-off form filled in (before GST once registered); **The club owes this again** leaves it
+    owing. Either answer is kept per refund (`club_refund_decisions`, migration 32; a write-off made
+    from the question records its note), so the page stops asking until another refund. The forms
+    carry the refunds they were shown: if another came in meanwhile, nothing is recorded and the page
+    asks again. The "Club refund recorded" alert says the same.
 - **Overdue:** an invoiced batch past its due date with something owing is flagged in the admin
   (batch list and page). Nothing chases the club automatically.
 - The HubSpot company and deal come next. Clubs never get discount codes.

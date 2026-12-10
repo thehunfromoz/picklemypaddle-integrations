@@ -10,7 +10,7 @@ import { BULK_AGREEMENT_STATUSES, MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type Agree
 import { MOVES } from '../clubs/leads.js';
 import { FULFILMENT_LABELS } from '../clubs/service-area.js';
 import { meetingText, STATUS_LABELS } from '../clubs/model.js';
-import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, type ClubPayment, type ClubRefund } from '../clubs/payments.js';
+import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, refundQuestionCents, undecidedRefundIds, type ClubPayment, type ClubRefund } from '../clubs/payments.js';
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
@@ -32,12 +32,16 @@ const BATCH_BADGE: Record<BatchStatus, string> = { expected: 'due', collected: '
 const toReturn = (b: Pick<Batch, 'status' | 'returnedOn'>) => b.status === 'paid' && !b.returnedOn;
 /** SCRUM-101: back with the club, but a refund left money owing again. */
 const owingAgain = (b: Pick<Batch, 'status' | 'invoice'>) => b.status === 'returned' && !!b.invoice && b.invoice.balanceCents > 0;
+/** SCRUM-116 UAT: written off in full with nothing paid reads "Settled", not "Paid". */
+const paidWord = (b: Pick<Batch, 'invoice'>) => (b.invoice?.settledByNote ? 'Settled' : 'Paid');
+export const batchStatusLabel = (b: Pick<Batch, 'status' | 'invoice'>) =>
+  (b.status === 'paid' ? paidWord(b) : BATCH_STATUS_LABELS[b.status]);
 const batchBadge = (b: Pick<Batch, 'status' | 'returnedOn' | 'invoice'>) =>
   toReturn(b)
-    ? html`<span class="badge due">Paid: to return</span>`
+    ? html`<span class="badge due">${paidWord(b)}: to return</span>`
     : owingAgain(b)
       ? html`<span class="badge due">Returned: ${dollars(b.invoice!.balanceCents)} owing</span>`
-      : html`<span class="badge${BATCH_BADGE[b.status] ? ` ${BATCH_BADGE[b.status]}` : ''}">${BATCH_STATUS_LABELS[b.status]}</span>`;
+      : html`<span class="badge${BATCH_BADGE[b.status] ? ` ${BATCH_BADGE[b.status]}` : ''}">${batchStatusLabel(b)}</span>`;
 const overdueBadge = (b: Batch, today: string) => (isOverdue(b, today) ? html` <span class="badge overdue">Overdue</span>` : '');
 const problemWords = (p: string) => CLUB_PROBLEMS[p] ?? PROBLEM_TEXT[p] ?? p;
 
@@ -53,16 +57,33 @@ function clubFields(c?: Partial<Club>): Html {
 const returnTrackingField = (b: Batch): Html | string =>
   b.method === 'post' ? html`<label>Tracking number for the box back (optional)<input name="returnTracking" maxlength="${MAX_TRACKING}" autocomplete="off"></label>` : '';
 
+/** Where a disputed invoice's entry is: on its club's page, under Disputed invoices. */
+export const disputedAnchor = (invoiceNumber: string) => `disputed-${invoiceNumber}`;
+
+const amount = (cents: number | undefined) => (cents ? dollars(cents) : '—');
+
+/**
+ * A club's batches (SCRUM-116 UAT): the invoice as issued, what adjustment notes took off it, what the
+ * club is charged and has paid (less money paid back), and what is owing; a disputed invoice links to
+ * its entry under Disputed invoices.
+ */
 function batchRows(batches: Batch[], withClub: boolean, today: string): Html {
-  return html`<table class="list">
-<thead><tr><th scope="col">Batch</th>${withClub ? html`<th scope="col">Club</th>` : ''}<th scope="col">Collected</th><th scope="col" class="num">Paddles</th><th scope="col">Status</th><th scope="col">Invoice</th><th scope="col" class="num">Owing</th></tr></thead>
-<tbody>${batches.map(
-    (b) => html`<tr><td><a href="/admin/batches/${b.reference}"><span class="ref">${b.reference}</span></a></td>${
+  return html`<table class="list" data-testid="batch-rows">
+<thead><tr><th scope="col">Batch</th>${withClub ? html`<th scope="col">Club</th>` : ''}<th scope="col">Collected</th><th scope="col" class="num">Paddles</th><th scope="col">Status</th><th scope="col">Invoice</th><th scope="col" class="num">Invoiced</th><th scope="col" class="num">Written off</th><th scope="col" class="num">Charged</th><th scope="col" class="num">Paid</th><th scope="col" class="num">Owing</th></tr></thead>
+<tbody>${batches.map((b) => {
+    const i = b.invoice;
+    return html`<tr><td><a href="/admin/batches/${b.reference}"><span class="ref">${b.reference}</span></a></td>${
       withClub ? html`<td><a href="/admin/clubs/${b.clubId}">${b.clubName}</a></td>` : ''
     }<td>${calendarDay(b.collectedOn)}</td><td class="num">${b.paddleCount}</td><td>${batchBadge(b)}${overdueBadge(b, today)}</td><td>${
-      b.invoice ? html`<a href="/admin/documents/${b.invoice.number}">${b.invoice.number}</a> ${dollars(b.invoice.totalCents)}` : '—'
-    }</td><td class="num">${b.invoice && b.invoice.balanceCents > 0 ? dollars(b.invoice.balanceCents) : '—'}</td></tr>`,
-  )}</tbody></table>`;
+      i
+        ? html`<a href="/admin/documents/${i.number}">${i.number}</a>${
+            i.writtenOffCents > 0 ? html` <a class="badge due" href="${withClub ? `/admin/clubs/${b.clubId}` : ''}#${disputedAnchor(i.number)}">Disputed</a>` : ''
+          }`
+        : '—'
+    }</td><td class="num">${i ? dollars(i.totalCents) : '—'}</td><td class="num">${amount(i?.writtenOffCents)}</td><td class="num">${i ? dollars(i.chargedCents) : '—'}</td><td class="num">${
+      i ? (i.paidCents > 0 ? dollars(i.paidCents) : '—') : '—'
+    }</td><td class="num">${i && i.balanceCents > 0 ? dollars(i.balanceCents) : '—'}</td></tr>`;
+  })}</tbody></table>`;
 }
 
 export interface ClubsPageExtras {
@@ -446,7 +467,28 @@ export interface BatchPayments {
   writeOffs: WriteOff[];
   /** What the invoice can still be written off by in all (before GST once registered). */
   capacityCents: number;
+  /** SCRUM-116 UAT: "Write off the refunded A$x" was chosen: the write-off form opens with these amounts by line, for these refunds. */
+  suggestion?: Map<number, number>;
+  suggestionRefundIds?: string[];
   flagged: { paymentIntentId: string | null; amountCents: number; problem: string | null; refundedCents: number; livemode: boolean }[];
+}
+
+/**
+ * SCRUM-116 UAT (10 Dec 2026): money owing only because of a refund. A refund on its own doesn't change
+ * what the club owes (SCRUM-101), so ask: was it a concession (write it off), or does the club owe it again?
+ */
+function refundQuestion(ctx: PageContext, b: Batch, p: BatchPayments): Html | string {
+  const cents = refundQuestionCents(b.invoice?.balanceCents ?? 0, p.refunds);
+  if (!cents) return '';
+  const ids = undecidedRefundIds(p.refunds).join(',');
+  return html`<div class="flash warn" role="note" data-testid="refund-question">
+<p><strong>${dollars(cents)} is owing because money was paid back to the club.</strong> A refund on its own doesn’t change what the club owes. Was it a concession, or does the club owe it again?</p>
+<div class="actions">
+<form method="get" action="/admin/batches/${b.reference}#write-off" class="inline"><input type="hidden" name="writeOff" value="refund"><input type="hidden" name="refunds" value="${ids}"><button type="submit" data-testid="write-off-refund">Write off the refunded ${dollars(cents)}</button></form>
+<form method="post" action="/admin/batches/${b.reference}/refunds/owed-again" class="inline">${csrfField(ctx)}<input type="hidden" name="refunds" value="${ids}"><button type="submit" class="secondary" data-testid="owed-again">The club owes this again</button></form>
+</div>
+<p class="small">Writing it off issues an adjustment note to the club (you give the reason, which only you see) and brings the balance to zero. “Owes this again” leaves it owing and stops this question.</p>
+</div>`;
 }
 
 function paymentsSection(ctx: PageContext, b: Batch, p: BatchPayments, today: string): Html | string {
@@ -475,6 +517,7 @@ ${
       ? html`<strong>Overpaid: ${dollars(-owing)} to refund to the club.</strong> Refund a card payment in the Stripe dashboard (it comes in by itself), or record PayID or cash paid back below.`
       : html`<strong>Paid in full.</strong>`
 }</p>
+${refundQuestion(ctx, b, p)}
 ${p.flagged.filter((f) => f.problem !== null).map(
   (f) =>
     html`<p class="flash error">A card payment of ${dollars(f.amountCents)}${f.paymentIntentId ? ` (Stripe ${f.paymentIntentId})` : ''} wasn’t applied: ${problemWords(f.problem!)}.${
@@ -529,7 +572,7 @@ export function writeOffRows(writeOffs: WriteOff[]): Html {
 
 /** SCRUM-116: a disputed invoice in brief: original, written off, charged, then each write-off. */
 export function disputedInvoiceBlock(d: DisputedInvoice, opts: { withBatch: boolean }): Html {
-  return html`<section class="disputed" data-testid="disputed-invoice">
+  return html`<section class="disputed" id="${disputedAnchor(d.invoiceNumber)}" data-testid="disputed-invoice">
 <h3><a href="/admin/documents/${d.invoiceNumber}">${d.invoiceNumber}</a>${opts.withBatch ? html` · batch <a href="/admin/batches/${d.batchReference}">${d.batchReference}</a>` : ''} <span class="small">issued ${calendarDay(d.issuedOn)}</span></h3>
 <p>Original <strong>${dollars(d.originalCents)}</strong> · written off <strong>${dollars(d.writtenOffCents)}</strong> · charged <strong>${dollars(d.chargedCents)}</strong>${d.writtenOffCents ? html` <span class="small">(including GST where charged)</span>` : ''}</p>
 ${writeOffRows(d.writeOffs)}
@@ -545,11 +588,12 @@ function writeOffSection(ctx: PageContext, b: Batch, p: BatchPayments): Html | s
 ${p.writeOffs.length ? writeOffRows(p.writeOffs) : html`<p class="empty">Nothing written off.</p>`}
 ${
   open.length
-    ? html`<details class="action"><summary>Write off part of the invoice</summary>
+    ? html`<details class="action"${p.suggestion?.size ? html` open` : ''}><summary>Write off part of the invoice</summary>
 <form method="post" action="/admin/batches/${b.reference}/write-off">
   ${csrfField(ctx)}
+  ${p.suggestion?.size && p.suggestionRefundIds?.length ? html`<input type="hidden" name="forRefunds" value="${p.suggestionRefundIds.join(',')}"><p class="small">This write-off is for the refunded amount: once issued, the batch page stops asking about it.</p>` : ''}
   <table class="list"><thead><tr><th scope="col">Line</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Left</th><th scope="col">Write off (A$)</th></tr></thead><tbody>${open.map(
-    (l) => html`<tr><td>${l.description}</td><td class="num">${dollars(l.amountCents)}</td><td class="num">${dollars(Math.min(l.remainingCents, capacity))}</td><td><input name="line${l.index}" inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" aria-label="Write off from: ${l.description}" data-testid="write-off-line"></td></tr>`,
+    (l) => html`<tr><td>${l.description}</td><td class="num">${dollars(l.amountCents)}</td><td class="num">${dollars(Math.min(l.remainingCents, capacity))}</td><td><input name="line${l.index}" inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" aria-label="Write off from: ${l.description}" value="${p.suggestion?.get(l.index) ? (p.suggestion.get(l.index)! / 100).toFixed(2) : ''}" data-testid="write-off-line"></td></tr>`,
   )}</tbody></table>
   <label>Reason (required, up to ${MAX_WRITE_OFF_REASON} characters, kept for you only: the club never sees it)<textarea name="reason" required maxlength="${MAX_WRITE_OFF_REASON}" rows="3"></textarea></label>
   <p class="small">Amounts are as on the invoice (before GST once registered). This issues an adjustment note against ${b.invoice.number} and emails it to the club’s billing contact; the note says “Adjustment to:” and the line, never your reason. A write-off can’t be undone: a mistake needs a new entry. If the club has already paid, refund the difference afterwards.</p>

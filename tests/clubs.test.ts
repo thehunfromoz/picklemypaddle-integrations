@@ -245,7 +245,7 @@ describe('clubs and batches in the database', () => {
     expect(after).toMatchObject({ status: 'invoiced', unchangedCount: 2 });
     // 10 re-gritted × A$54, numbered in the shared sequence, due before the batch goes back (no date).
     expect(after.returnedOn).toBeNull();
-    expect(after.invoice).toEqual({ id: invoiceId, number: 'PMP-INV-0001', totalCents: 54000, dueOn: null, balanceCents: 54000 });
+    expect(after.invoice).toEqual({ id: invoiceId, number: 'PMP-INV-0001', totalCents: 54000, dueOn: null, writtenOffCents: 0, chargedCents: 54000, paidCents: 0, balanceCents: 54000, settledByNote: false });
     expect(await count(`SELECT count(*)::int AS n FROM documents WHERE batch_id = $1`, [b.id])).toBe(1);
     const emails = await t.db.query<{ recipient: string; template: string; order_id: string | null }>(`SELECT recipient, template, order_id FROM outbox WHERE batch_id = $1`, [b.id]);
     expect(emails.rows).toEqual([{ recipient: 'jo@test.picklemypaddle.com', template: 'club_invoice', order_id: null }]);

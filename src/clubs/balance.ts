@@ -12,6 +12,10 @@ export const CLUB_SETTLED_SQL = (doc: string) =>
     - (SELECT COALESCE(sum(r.amount_cents), 0) FROM club_refunds r WHERE r.document_id = ${doc}.id)
     + (SELECT COALESCE(sum(n.total_cents), 0) FROM documents n WHERE n.refers_to = ${doc}.id AND n.kind = 'credit_note'))::int`;
 
+/** SCRUM-116: what adjustment notes have taken off a club invoice (GST included). */
+export const CLUB_WRITTEN_OFF_SQL = (doc: string) =>
+  `(SELECT COALESCE(sum(n.total_cents), 0) FROM documents n WHERE n.refers_to = ${doc}.id AND n.kind = 'credit_note')::int`;
+
 /** The balance owing on a club invoice (negative: overpaid). */
 export const CLUB_BALANCE_SQL = (doc: string) => `(${doc}.total_cents - ${CLUB_SETTLED_SQL(doc)})`;
 

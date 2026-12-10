@@ -37,6 +37,8 @@ export interface ListedBatch {
   returnedOn: string | null;
   /** Paid and not back yet: waiting on Attila to return it. */
   awaitingReturn: boolean;
+  /** SCRUM-116 UAT: written off in full with nothing paid (shown as Settled, not Paid). */
+  settled?: boolean;
   /** Invoiced, past its due date, with something still owing. */
   invoiceOverdue: boolean;
   /** SCRUM-101: returned, with money owing again after a refund. */

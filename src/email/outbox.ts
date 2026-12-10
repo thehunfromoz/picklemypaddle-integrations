@@ -445,7 +445,15 @@ async function sendBatchEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Prom
     const snap = JSON.parse(doc.snapshot) as DocumentSnapshot;
     // Found by what each line is, not where it sits (SCRUM-115: a postage-only invoice has no paddle line).
     const line = (start: string) => snap.lines.find((l) => l.description.startsWith(start));
-    if (snap.kind === 'credit_note' && snap.refersTo) adjustmentOf = { invoiceNumber: snap.refersTo.number, balanceCents: payload.balanceCents ?? 0 };
+    if (snap.kind === 'credit_note' && snap.refersTo) {
+      adjustmentOf = {
+        invoiceNumber: snap.refersTo.number,
+        balanceCents: payload.balanceCents ?? 0,
+        // SCRUM-116 UAT: from the frozen note, so the email says what the note says.
+        earlier: snap.earlierNotes ?? [],
+        totalCreditedCents: snap.totalCreditedCents ?? snap.totalCents,
+      };
+    }
     invoice = {
       number: doc.number,
       url: clubDocumentUrl(settings.siteUrl, doc.number, token),
