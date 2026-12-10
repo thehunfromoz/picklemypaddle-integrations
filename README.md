@@ -764,6 +764,35 @@ members' details, so only the club's name and billing details are held here.
   also flags pickup requests to answer. HubSpot doesn't mirror an Expected box (no new deal stage, so
   no setup run is needed); it becomes a deal once it has arrived.
 
+## The admin club page and the Club Change Log (SCRUM-125, decided 10 Dec 2026)
+
+- **Order:** the header and HubSpot line; Pipeline (only while Lead, Meeting arranged or Agreement
+  sent); Edit the club's details (collapsed); Make inactive or Reactivate (an inactive club that never
+  agreed is reopened as a lead); Pickup requests; Record a batch received; Batches; Agreement; Club
+  link; Disputed invoices; Club Change Log.
+- **One details form** (`src/clubs/details.ts`): name, billing, ABN, contact, venue suburb and postcode,
+  rough size, Method and notes, one Save. Billing is needed for an Active or Inactive club; a lead gives
+  all three or none. A changed venue works out the service area's default again; the Method override
+  still wins, and the page says so. The contact's email is held to the staging allow-list only when it
+  changes. The old `/venue` and `/fulfilment` routes are gone.
+- **Tables:** Batches (10 a page), Disputed invoices (3) and the Change Log (3) scroll both ways in a
+  focusable box, with page links and a Rows choice (3, 10, 25, 50, 100) in the address (`bp`/`bn`,
+  `dp`/`dn`, `lp`/`ln`, `lq` for the search), so they work without the script. A batch's Disputed link
+  (`?inv=PMP-INV-…`) shows the page its invoice is on, with its notes and reasons open.
+- **Club Change Log** (`club_change_log`, migration 33; `src/clubs/change-log.ts`): type, time, who
+  (admin, club or system) and details as JSONB, shown as one line of JSON with the key fields first.
+  Written in the same transaction as the change: Lead received (the enquiry's words, by the club), Club
+  details (from and to), Pickup or post method, Status, Meeting, Agreement sent and accepted, and the
+  club link (sent, replaced, requested, welcome, and with a batch email). Never a name, an email address
+  or a phone number: those, the billing address and the notes are logged as "changed" only, and an
+  agreement's "who replied" and note aren't logged. Searchable by type, who and details. Entries go
+  with the club (a lead deleted after 12 months). The migration backfilled the enquiry, link events,
+  agreements sent and accepted, and each current Method override; earlier status moves and Method
+  changes weren't recorded.
+- **HubSpot:** the company's "Club enquiry message" and "Club preferred meeting times" (`hubspot-setup`
+  makes them; run it, then a resync, after deploying). The admin page shows them only in the log's
+  Lead received entry.
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

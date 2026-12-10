@@ -3,8 +3,13 @@
  * staging; the customer's card payment goes through a faked Stripe (SCRUM-82). Runs on a desktop and a
  * phone-sized screen (AC8).
  */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { AGREEMENT_VERSIONS } from '../../src/clubs/agreement-versions.js';
+
+/** SCRUM-125: the WCAG 2.2 AA rules the site's pages are held to. */
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+const axe = async (page: Page) => expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
 
 /** A <summary> (the button inside its <details> has the same words). */
 const summary = (page: Page, text: string) => page.locator('summary', { hasText: new RegExp(`^${text.replace(/[()]/g, '\\$&')}$`) });
@@ -247,8 +252,28 @@ test('a club lead: the enquiry, a meeting date and the pipeline', async ({ page 
   await page.getByRole('link', { name: new RegExp(name) }).click();
   await expect(page.locator('h1')).toContainText(name);
   await expect(page.locator('h1 .badge:not(.test)')).toHaveText('Lead');
-  await expect(page.getByText('Keen to talk about re-gripping.')).toBeVisible();
-  await expect(page.getByText('Weekday evenings')).toBeVisible();
+  // SCRUM-125: the enquiry is the Change Log's first entry (its words also go to HubSpot), not a section of its own.
+  const changeLog = page.getByTestId('change-log');
+  await expect(changeLog.getByTestId('change-log-row').first()).toContainText('Lead received');
+  await expect(changeLog).toContainText('Keen to talk about re-gripping.');
+  await expect(changeLog).toContainText('Weekday evenings');
+  await expect(changeLog).not.toContainText('Jo Treasurer');
+  await expect(page.getByRole('heading', { name: 'The enquiry' })).toHaveCount(0);
+
+  // One details form: the size and Method saved together, each in the log.
+  await summary(page, 'Edit the club’s details').click();
+  await expect(page.getByLabel('Contact’s name', { exact: true })).toHaveValue('Jo Treasurer');
+  await page.getByLabel(/^Rough size/).fill('45');
+  await page.getByLabel('Method').selectOption('postal');
+  await axe(page);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Club details saved.');
+  await expect(changeLog.getByTestId('change-log-row').nth(0)).toContainText('Pickup or post method');
+  await expect(changeLog.getByTestId('change-log-row').nth(1)).toContainText('{"members":{"from":40,"to":45}}');
+  await page.getByTestId('change-log-search').fill('lead received');
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(changeLog.getByTestId('change-log-row')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Clear' }).click();
 
   await page.getByLabel('Meeting date').fill('2026-11-12');
   await page.getByRole('button', { name: 'Save meeting' }).click();
@@ -290,7 +315,8 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await expect(page.getByRole('cell', { name: /Jo Treasurer/ })).toBeVisible();
   // SCRUM-95: the welcome brought the club its private link; it can be sent again or replaced.
   await expect(page.getByRole('heading', { name: 'Club link' })).toBeVisible();
-  await expect(page.getByText('Link sent with the welcome, when the “I agree” was recorded')).toBeVisible();
+  await expect(page.getByTestId('change-log')).toContainText('Club link welcome');
+  await expect(page.getByTestId('change-log')).not.toContainText('Jo Treasurer'); // who replied isn't logged
   await page.getByRole('button', { name: 'Replace club link' }).click();
   await expect(page.getByRole('status')).toContainText('every earlier club link has stopped working');
 });
@@ -433,15 +459,31 @@ test('writes off part of a club invoice, then records a payment and a refund', a
   await expect(row.getByTestId('disputed-mark')).toBeVisible();
   await row.getByRole('link', { name }).click();
   await expect(page.getByRole('heading', { name: 'Disputed invoices' })).toBeVisible();
-  await expect(page.getByTestId('disputed-invoice')).toContainText('charged A$83');
+  // SCRUM-125: one row per invoice: original, written off, charged; the notes and reasons open from it.
+  const disputedRow = page.getByTestId('disputed-invoice');
+  await expect(disputedRow).toContainText('A$108');
+  await expect(disputedRow).toContainText('A$83');
+  await expect(disputedRow.getByText('The A$5 refund was goodwill')).toBeHidden();
+  await disputedRow.locator('summary', { hasText: '2 write-offs' }).click();
+  await expect(disputedRow.getByText('The A$5 refund was goodwill')).toBeVisible();
   // The batch row: what was invoiced, written off, charged and paid, and a link to the dispute.
   const batchRow = page.getByTestId('batch-rows').locator('tbody tr').first();
   await expect(batchRow).toContainText('A$108');
   await expect(batchRow).toContainText('A$25');
   await expect(batchRow).toContainText('A$83');
   await batchRow.getByRole('link', { name: 'Disputed' }).click();
-  await expect(page).toHaveURL(/#disputed-PMP-INV-\d+$/);
+  await expect(page).toHaveURL(/\?inv=PMP-INV-\d+#disputed-PMP-INV-\d+$/);
+  // The Disputed link opens the invoice's row, on whichever page of the table it is.
+  await expect(page.getByTestId('disputed-invoice').getByText('Slow turnaround, agreed A$20 off')).toBeVisible();
+  // The tables scroll in their own boxes, so the page itself never scrolls sideways, even on a phone.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  for (const box of ['batches-scroll', 'disputed-scroll', 'log-scroll']) {
+    await expect(page.getByTestId(box)).toHaveCSS('overflow', 'auto');
+  }
+  await page.getByTestId('log-rows').selectOption('10');
+  await page.getByTestId('log-rows').locator('xpath=ancestor::form').getByRole('button', { name: 'Show' }).click();
+  await expect(page).toHaveURL(/ln=10#change-log$/);
+  await axe(page);
 });
 
 // SCRUM-121: Documentation in the ☰ menu → a guide → a page, with its images, on a desktop and a phone-sized screen.

@@ -228,8 +228,11 @@ describe('AC5 and AC6: the admin', () => {
     // AC6: the club page's section, and the invoice's admin page.
     const clubPage = await (await admin.get(`/admin/clubs/${clubId}`)).text();
     expect(clubPage).toContain('Disputed invoices');
-    expect(clubPage).toContain(`${number}</a> · batch <a href="/admin/batches/${batch.reference}">`);
-    expect(clubPage).toContain('Original <strong>A$108</strong> · written off <strong>A$20.50</strong> · charged <strong>A$87.50</strong>');
+    // SCRUM-125: one row per invoice (batch, original, written off, charged); the notes and reasons open from it.
+    const disputedRow = clubPage.split('<tr').find((x) => x.includes(`id="disputed-${number}"`))!;
+    expect(disputedRow).toContain(`<a href="/admin/batches/${batch.reference}">${batch.reference}</a>`);
+    expect(disputedRow).toMatch(/<td class="num">A\$108<\/td><td class="num">A\$20\.50<\/td><td class="num">A\$87\.50<\/td>/);
+    expect(disputedRow).toContain('<details><summary>1 write-off</summary>');
     expect(clubPage).toContain('about the wait');
     expect(await (await admin.get(`/admin/clubs/${other.id}`)).text()).not.toContain('Disputed invoices');
     const invoicePage = await (await admin.get(`/admin/documents/${number}`)).text();

@@ -16,7 +16,8 @@ import { enqueueClubEmail } from '../email/outbox.js';
 import { ISO_DATE_RE } from '../orders/dates.js';
 import { allowedHere, ClubError, CUSTOMER_SQL, type ClubStatus, type EmailGuard } from './clubs.js';
 import { CLUB_STATUSES, STATUS_LABELS } from './model.js';
-import { checkServiceArea, SERVICE_AREA_VERSION, type Fulfilment } from './service-area.js';
+import { checkServiceArea, SERVICE_AREA_VERSION } from './service-area.js';
+import { fieldChange, logClubChange, type Details } from './change-log.js';
 
 export const MAX_LEAD_MESSAGE = 2000;
 export const MAX_PREFERRED_TIMES = 300;
@@ -98,6 +99,11 @@ export async function createLead(
           input.postcode, area.inside ? 'local' : 'postal', SERVICE_AREA_VERSION, area.needsReview, opts.now],
       );
       const id = rows[0]!.id;
+      // SCRUM-125: the enquiry, as the club wrote it, is the log's first entry (never the contact's name, email or phone).
+      const lead: Details = { suburb: input.suburb, postcode: input.postcode, members: input.memberCount, method: area.inside ? 'local' : 'postal' };
+      if (input.preferredTimes) lead.preferredTimes = input.preferredTimes;
+      if (input.message) lead.message = input.message;
+      await logClubChange(q, id, 'lead_received', 'club', lead, opts.now);
       await enqueueClubEmail(q, id, 'club_lead_ack', opts.now);
       await enqueueClubEmail(q, id, 'alert_club_lead', opts.now);
       await enqueueClubCrmSync(q, id, opts.now);
@@ -151,6 +157,7 @@ export async function moveClub(db: Db, id: string, to: unknown, now: Date): Prom
       throw new ClubError('agreement_needed', 'A club becomes Active when you record its “I agree” reply (Send agreement, on the club page).');
     }
     await q.query('UPDATE clubs SET status = $2, updated_at = $3, last_activity_at = $3 WHERE id = $1::uuid', [id, to, now]);
+    await logClubChange(q, id, 'status', 'admin', { from: c.status, to }, now);
     await enqueueClubCrmSync(q, id, now);
     return { from: c.status, to };
   });
@@ -161,7 +168,7 @@ export async function moveClub(db: Db, id: string, to: unknown, now: Date): Prom
  * minutes, which can be added after the date. Empty date clears all three. Time and length need a date.
  */
 export async function setMeeting(
-  db: Queryable,
+  db: Db,
   id: string,
   m: { meetingOn: string; meetingTime?: string; meetingMinutes?: string },
   now: Date,
@@ -176,13 +183,28 @@ export async function setMeeting(
   }
   if (time && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) throw new ClubError('bad_time', 'Give the meeting time as hours and minutes, like 18:30.');
   if (mins && !(/^\d{1,3}$/.test(mins) && Number(mins) >= 5 && Number(mins) <= 480)) throw new ClubError('bad_duration', 'The meeting length is 5 to 480 minutes.');
-  const { rows } = await db.query(
-    `UPDATE clubs SET meeting_on = $2::date, meeting_time = $3, meeting_minutes = $4, updated_at = $5, last_activity_at = $5 WHERE id = $1::uuid RETURNING id`,
-    [id, day || null, time || null, mins ? Number(mins) : null, now],
-  );
-  // The meeting goes to HubSpot too (the company's "Club meeting"), so it is there to see.
-  if (rows.length === 1) await enqueueClubCrmSync(db, id, now);
-  return rows.length === 1;
+  return db.tx(async (q) => {
+    const { rows: was } = await q.query<{ meeting_on: string | null; meeting_time: string | null; meeting_minutes: number | null }>(
+      'SELECT meeting_on::text AS meeting_on, meeting_time, meeting_minutes FROM clubs WHERE id = $1::uuid FOR UPDATE',
+      [id],
+    );
+    const before = was[0];
+    if (!before) return false;
+    const after = { meeting_on: day || null, meeting_time: time || null, meeting_minutes: mins ? Number(mins) : null };
+    await q.query(
+      `UPDATE clubs SET meeting_on = $2::date, meeting_time = $3, meeting_minutes = $4, updated_at = $5, last_activity_at = $5 WHERE id = $1::uuid`,
+      [id, after.meeting_on, after.meeting_time, after.meeting_minutes, now],
+    );
+    const change: Details = {};
+    for (const [key, col] of [['meetingOn', 'meeting_on'], ['meetingTime', 'meeting_time'], ['meetingMinutes', 'meeting_minutes']] as const) {
+      const v = fieldChange(before[col] === null ? null : before[col], after[col], false);
+      if (v !== undefined) change[key] = v;
+    }
+    if (Object.keys(change).length) await logClubChange(q, id, 'meeting', 'admin', change, now);
+    // The meeting goes to HubSpot too (the company's "Club meeting"), so it is there to see.
+    await enqueueClubCrmSync(q, id, now);
+    return true;
+  });
 }
 
 /** A pipeline summary for the admin: clubs by status, leads first. */
@@ -195,35 +217,22 @@ export async function pipelineCounts(db: Queryable): Promise<Record<ClubStatus, 
 
 
 /**
- * The club's venue suburb and postcode, set by hand (a club added in admin has only a billing address).
- * The service area's default, its list version and the review flag are worked out again from them.
- */
-export async function setVenue(db: Queryable, id: string, input: { suburb: string; postcode: string }, now: Date): Promise<boolean> {
-  const suburb = input.suburb.trim().replace(/\s+/g, ' ');
-  const postcode = input.postcode.trim();
-  if (suburb.length < 2 || suburb.length > 100) throw new ClubError('bad_venue', 'Enter the venue suburb.');
-  if (!/^\d{4}$/.test(postcode)) throw new ClubError('bad_venue', 'The postcode is 4 digits, like 2077.');
-  const area = checkServiceArea({ suburb, postcode });
-  const { rows } = await db.query(
-    `UPDATE clubs SET suburb = $2, venue_postcode = $3, fulfilment_default = $4, area_version = $5, area_review = $6, updated_at = $7, last_activity_at = $7
-      WHERE id = $1::uuid RETURNING id`,
-    [id, suburb, postcode, area.inside ? 'local' : 'postal', SERVICE_AREA_VERSION, area.needsReview, now],
-  );
-  if (rows.length === 1) await enqueueClubCrmSync(db, id, now);
-  return rows.length === 1;
-}
-
-/**
  * An admin override of how this club's batches travel (SCRUM-102): 'local', 'postal', or '' to go
  * back to the service area's default. The override and when it was made are recorded.
  */
-export async function setFulfilmentOverride(db: Queryable, id: string, value: string, now: Date): Promise<boolean> {
+export async function setFulfilmentOverride(q: Queryable, id: string, value: string, now: Date): Promise<boolean> {
   const v = value.trim();
   if (v !== '' && v !== 'local' && v !== 'postal') throw new ClubError('bad_fulfilment', 'Choose local pickup, post, or the default.');
-  const { rows } = await db.query(
-    'UPDATE clubs SET fulfilment_override = $2, fulfilment_override_at = $4, updated_at = $3, last_activity_at = $3 WHERE id = $1::uuid RETURNING id',
+  const { rows: was } = await q.query<{ fulfilment_override: string | null }>('SELECT fulfilment_override FROM clubs WHERE id = $1::uuid FOR UPDATE', [id]);
+  if (!was[0]) return false;
+  const from = was[0].fulfilment_override;
+  if (from === (v || null)) return true;
+  await q.query(
+    'UPDATE clubs SET fulfilment_override = $2, fulfilment_override_at = $4, updated_at = $3, last_activity_at = $3 WHERE id = $1::uuid',
     [id, v || null, now, v ? now : null],
   );
-  if (rows.length === 1) await enqueueClubCrmSync(db, id, now);
-  return rows.length === 1;
+  // "default" is the service area's choice (SCRUM-102).
+  await logClubChange(q, id, 'method', 'admin', { from: from ?? 'default', to: v || 'default' }, now);
+  await enqueueClubCrmSync(q, id, now);
+  return true;
 }

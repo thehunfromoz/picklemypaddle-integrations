@@ -118,6 +118,16 @@ article.doc { overflow-wrap: anywhere; }
   body, main { background: #fff; margin: 0; padding: 0; }
   article.doc { border: 0; padding: 0; max-width: none; }
 }
+/* SCRUM-125: the club page's tables scroll both ways in a box; the log's details stay on one line. */
+.scroll { overflow: auto; max-height: 30rem; border: 1px solid var(--line); border-radius: .4rem; margin: .25rem 0; }
+.scroll:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.scroll table.list { display: table; width: max-content; min-width: 100%; }
+.scroll table.list thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+table.log code { white-space: pre; word-break: normal; overflow-wrap: normal; }
+.table-foot { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: center; }
+.table-foot form.list-options { margin: 0; }
+details.action fieldset { border: 1px solid var(--line); border-radius: .4rem; display: grid; gap: .6rem; padding: .6rem .8rem; margin: 0; }
+details.action fieldset legend { font-weight: 600; padding: 0 .3rem; }
 /* SCRUM-114: the link-request counters sit behind one line. */
 details.link-requests { margin: 1.5rem 0; }
 details.link-requests > summary { cursor: pointer; }

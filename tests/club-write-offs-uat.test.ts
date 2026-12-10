@@ -135,11 +135,12 @@ describe('AC3: batch rows show what was charged and paid', () => {
     const club = await (await admin.get(`/admin/clubs/${clubId}`)).text();
     const row = club.split('<tr>').find((x) => x.includes(batch.reference) && x.includes('class="num"'))!;
     expect(row).toMatch(/A\$108<\/td><td class="num">A\$54<\/td><td class="num">A\$54<\/td><td class="num">A\$24<\/td><td class="num">A\$30<\/td>/);
-    expect(row).toContain(`href="#disputed-${number}">Disputed</a>`);
+    // SCRUM-125: the link asks for the invoice, so the club page shows the page of the table it is on, opened.
+    expect(row).toContain(`href="/admin/clubs/${clubId}?inv=${number}#disputed-${number}">Disputed</a>`);
     expect(club).toContain(`id="disputed-${number}"`);
-    // Open batches (every club): the link goes to the club's page.
+    // Open batches (every club): the same link to the club's page.
     const open = await (await admin.get('/admin/batches')).text();
-    expect(open).toContain(`href="/admin/clubs/${clubId}#disputed-${number}">Disputed</a>`);
+    expect(open).toContain(`href="/admin/clubs/${clubId}?inv=${number}#disputed-${number}">Disputed</a>`);
   });
 
   it('a batch with no write-off has no Disputed link', async () => {

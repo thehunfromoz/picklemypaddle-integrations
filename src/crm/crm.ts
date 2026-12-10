@@ -185,6 +185,9 @@ export interface CrmCompany {
   meeting: string;
   /** How the club's batches travel (SCRUM-102): "Local pickup and drop-off", "Post", or empty if not known. */
   fulfilment: string;
+  /** SCRUM-125: what the club wrote in the enquiry, and when it'd like to meet; empty if nothing. */
+  enquiryMessage: string;
+  preferredTimes: string;
 }
 
 /** The club's billing contact: name and email only. */
@@ -237,6 +240,8 @@ export interface ClubForCrm {
   meeting_minutes: number | null;
   fulfilment_default: Fulfilment | null;
   fulfilment_override: Fulfilment | null;
+  lead_message?: string | null;
+  preferred_times?: string | null;
   batches: { reference: string; status: MirroredBatchStatus; collected_on: string; paddle_count: number; unchanged_count: number; invoice_total: number | null; crm_deal_id: string | null; owing?: boolean | null }[];
 }
 
@@ -269,7 +274,7 @@ export function mapClub(c: ClubForCrm, opts: ClubMapOptions = {}): { company: Cr
   const contactEmail = c.billing_email ?? c.contact_email;
   if (!contactEmail) throw new Error('a club needs a billing or contact email to be mirrored');
   return {
-    company: { clubId: c.id, name: tag(c.name), isTest: c.is_test, stage: STATUS_LABELS[c.status], meeting: meetingText({ meetingOn: c.meeting_on, meetingTime: c.meeting_time, meetingMinutes: c.meeting_minutes }), fulfilment: c.fulfilment_override ?? c.fulfilment_default ? FULFILMENT_LABELS[(c.fulfilment_override ?? c.fulfilment_default)!] : '' },
+    company: { clubId: c.id, name: tag(c.name), isTest: c.is_test, stage: STATUS_LABELS[c.status], meeting: meetingText({ meetingOn: c.meeting_on, meetingTime: c.meeting_time, meetingMinutes: c.meeting_minutes }), fulfilment: c.fulfilment_override ?? c.fulfilment_default ? FULFILMENT_LABELS[(c.fulfilment_override ?? c.fulfilment_default)!] : '', enquiryMessage: c.lead_message ?? '', preferredTimes: c.preferred_times ?? '' },
     contact: { email: contactEmail.trim().toLowerCase(), ...splitName(c.billing_name ?? c.contact_name ?? c.name), ...(c.billing_email ? {} : { fromPublicForm: true }) },
     deals: c.batches.map((b) => ({
       reference: b.reference,

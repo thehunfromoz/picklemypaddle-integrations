@@ -287,8 +287,10 @@ describe('the pipeline', () => {
 
 describe('clubs in the CRM', () => {
   it('a lead is a company at its stage with its contact (no billing details yet)', () => {
-    const m = mapClub({ id: 'c1', name: 'Inner West PC', status: 'lead', is_test: true, billing_name: null, billing_email: null, contact_name: 'Jo Treasurer', contact_email: 'Jo@Example.com', crm_company_id: null, crm_contact_id: null, meeting_on: null, meeting_time: null, meeting_minutes: null, fulfilment_default: null, fulfilment_override: null, batches: [] });
-    expect(m.company).toEqual({ clubId: 'c1', name: '[TEST] Inner West PC', isTest: true, stage: 'Lead', meeting: '', fulfilment: '' });
+    const m = mapClub({ id: 'c1', name: 'Inner West PC', status: 'lead', is_test: true, billing_name: null, billing_email: null, contact_name: 'Jo Treasurer', contact_email: 'Jo@Example.com', crm_company_id: null, crm_contact_id: null, meeting_on: null, meeting_time: null, meeting_minutes: null, fulfilment_default: null, fulfilment_override: null, lead_message: 'Six courts.\nWe play Tuesdays.', preferred_times: 'Weeknights', batches: [] });
+    // SCRUM-125: the enquiry's words go to HubSpot, not the admin club page.
+    expect(m.company).toEqual({ clubId: 'c1', name: '[TEST] Inner West PC', isTest: true, stage: 'Lead', meeting: '', fulfilment: '', enquiryMessage: 'Six courts.\nWe play Tuesdays.', preferredTimes: 'Weeknights' });
+    expect(mapClub({ id: 'c2', name: 'Quiet PC', status: 'lead', is_test: false, billing_name: null, billing_email: null, contact_name: 'Jo', contact_email: 'jo@example.com', crm_company_id: null, crm_contact_id: null, meeting_on: null, meeting_time: null, meeting_minutes: null, fulfilment_default: null, fulfilment_override: null, lead_message: null, preferred_times: null, batches: [] }).company).toMatchObject({ enquiryMessage: '', preferredTimes: '' });
     expect(m.contact).toEqual({ email: 'jo@example.com', firstName: 'Jo', lastName: 'Treasurer', fromPublicForm: true });
   });
 });
