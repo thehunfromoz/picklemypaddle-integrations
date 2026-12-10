@@ -935,6 +935,20 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE TRIGGER club_write_offs_frozen BEFORE UPDATE OR DELETE ON club_write_offs FOR EACH ROW EXECUTE FUNCTION club_write_offs_frozen();
     `,
   },
+  {
+    version: 32,
+    name: 'club refunds owed again',
+    sql: `
+      -- SCRUM-116 UAT (10 Dec 2026): a refund that left money owing, which Attila says the club owes
+      -- again (it wasn't a concession), so the batch page stops asking. A concession is a write-off
+      -- instead. One row per refund; refunds themselves stay frozen.
+      CREATE TABLE club_refund_owed_again (
+        refund_id   bigint PRIMARY KEY REFERENCES club_refunds (id),
+        decided_at  timestamptz NOT NULL,
+        decided_by  text NOT NULL
+      );
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

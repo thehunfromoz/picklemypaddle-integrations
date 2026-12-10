@@ -168,7 +168,13 @@ export interface TemplateContext {
     payByCard: boolean;
   };
   /** SCRUM-116: an adjustment note (in `invoice`) against this invoice, and what is owing on it now (negative: overpaid). */
-  adjustment?: { invoiceNumber: string; balanceCents: number };
+  adjustment?: {
+    invoiceNumber: string;
+    balanceCents: number;
+    /** SCRUM-116 UAT: earlier notes on the same invoice, oldest first, and the total credited with this one. */
+    earlier?: { number: string; issuedOn: string; totalCents: number }[];
+    totalCreditedCents?: number;
+  };
 }
 
 export interface RenderedEmail {
@@ -361,6 +367,8 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
           subject: ctx.refundCheck ? `Club refund to check: ${ref}` : `Club refund recorded: ${ref}`,
           blocks: [
             { p: `A card payment for club batch ${ref} (${ctx.club.name}) ${ctx.refundCheck ? 'changed' : 'was refunded'} in Stripe. ${need(ctx, 'problem', name)}` },
+            // SCRUM-116 UAT: a refund on its own leaves the money owing; say what to do about it.
+            ...(ctx.refundCheck ? [] : [{ p: 'A refund on its own doesn’t change what the club owes. On the batch page, choose “Write off the refunded amount” if it was a concession (you give the reason; the club gets an adjustment note), or “The club owes this again” if it wasn’t.' } as Block]),
             ctx.adminUrl ? { button: { label: 'Open the batch in admin', url: ctx.adminUrl } } : { p: 'Open the batch in admin.' },
           ],
         };
@@ -480,9 +488,11 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
       const note = need(ctx, 'invoice', name);
       const adj = need(ctx, 'adjustment', name);
       const kind = note.treatment === 'not_registered' ? 'Credit note' : 'Adjustment note';
+      // With earlier notes, "Total credit" alone read as the invoice's total (SCRUM-116 UAT).
+      const creditLabel = adj.earlier?.length ? 'Credit on this note' : 'Total credit';
       const amounts: [string, string][] = note.treatment === 'gst_exclusive' && note.subtotalCents !== undefined
-        ? [['Subtotal (excluding GST)', money(note.subtotalCents)], ['GST (10%)', money(note.gstCents)], ['Total credit', money(note.totalCents)]]
-        : [['Total credit', money(note.totalCents)]];
+        ? [['Subtotal (excluding GST)', money(note.subtotalCents)], ['GST (10%)', money(note.gstCents)], [creditLabel, money(note.totalCents)]]
+        : [[creditLabel, money(note.totalCents)]];
       const owing: [string, string] = adj.balanceCents > 0
         ? ['Now owing on the invoice', money(adj.balanceCents)]
         : adj.balanceCents < 0 ? ['Paid over the invoice', `${money(-adj.balanceCents)}, which we’ll refund`] : ['Now owing on the invoice', 'Nothing'];
@@ -492,7 +502,13 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
         blocks: [
           { p: `Hi ${need(ctx, 'firstName', name)},` },
           { p: `We’ve reduced invoice ${adj.invoiceNumber} for your batch ${batch} by ${money(note.totalCents)}. Here’s the ${kind.toLowerCase()} for it.` },
-          { kv: [[kind, note.number], ['For invoice', adj.invoiceNumber], ['Batch', batch], ...amounts, owing] },
+          { kv: [
+            [kind, note.number], ['For invoice', adj.invoiceNumber], ['Batch', batch], ...amounts,
+            // SCRUM-116 UAT: with earlier notes, each of them and the total credited on the invoice.
+            ...(adj.earlier ?? []).map((n) => [`Earlier ${kind.toLowerCase()} ${n.number}`, money(n.totalCents)] as [string, string]),
+            ...(adj.earlier?.length ? [['Total credited on this invoice', money(adj.totalCreditedCents ?? note.totalCents)] as [string, string]] : []),
+            owing,
+          ] },
           ...(note.treatment === 'not_registered' ? [{ small: 'No GST was charged on the invoice.' } as Block] : []),
           { button: { label: `View or print the ${kind.toLowerCase()}`, url: note.url } },
           ...(adj.balanceCents > 0 ? [{ p: `The rest of the invoice is still due before your paddles are returned. You can pay it the usual way, as the invoice says.` } as Block] : []),

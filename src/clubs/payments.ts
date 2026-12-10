@@ -72,17 +72,56 @@ export interface ClubRefund {
   reference: string | null;
   recordedBy: string;
   recordedAt: Date;
+  /** SCRUM-116 UAT: Attila said the club owes this again (not a concession), so the batch page stops asking. */
+  owedAgain: boolean;
 }
 
 /** Money paid back against a club invoice, oldest first (SCRUM-101). */
 export async function refundsOfInvoice(q: Queryable, documentId: string): Promise<ClubRefund[]> {
-  const { rows } = await q.query<{ id: string; method: ClubPaymentMethod; amount_cents: number; refunded_on: string; reference: string | null; recorded_by: string; recorded_at: Date }>(
-    `SELECT id, method, amount_cents, refunded_on::text AS refunded_on, reference, recorded_by, recorded_at FROM club_refunds WHERE document_id = $1 ORDER BY refunded_on, id`,
+  const { rows } = await q.query<{ id: string; method: ClubPaymentMethod; amount_cents: number; refunded_on: string; reference: string | null; recorded_by: string; recorded_at: Date; owed_again: boolean }>(
+    `SELECT r.id, r.method, r.amount_cents, r.refunded_on::text AS refunded_on, r.reference, r.recorded_by, r.recorded_at, (o.refund_id IS NOT NULL) AS owed_again
+       FROM club_refunds r LEFT JOIN club_refund_owed_again o ON o.refund_id = r.id
+      WHERE r.document_id = $1 ORDER BY r.refunded_on, r.id`,
     [documentId],
   );
   return rows.map((r) => ({
     id: String(r.id), method: r.method, amountCents: Number(r.amount_cents), refundedOn: r.refunded_on, reference: r.reference, recordedBy: r.recorded_by, recordedAt: new Date(r.recorded_at),
+    owedAgain: r.owed_again === true,
   }));
+}
+
+/**
+ * SCRUM-116 UAT (10 Dec 2026): money is owing only because of refunds Attila hasn't decided on yet. He
+ * either writes the amount off (a concession: the write-off form, pre-filled) or says the club owes it
+ * again. This is that amount: what is owing, up to the refunds not yet marked "owed again". 0: no question.
+ */
+export function refundQuestionCents(balanceCents: number, refunds: Pick<ClubRefund, 'amountCents' | 'owedAgain'>[]): number {
+  const undecided = refunds.filter((r) => !r.owedAgain).reduce((n, r) => n + r.amountCents, 0);
+  return balanceCents > 0 && undecided > 0 ? Math.min(balanceCents, undecided) : 0;
+}
+
+/** "The club owes this again": marks the invoice's undecided refunds, so the batch page stops asking. */
+export async function markRefundsOwedAgain(db: Db, args: { batchReference: string; by: string; now: Date }): Promise<number> {
+  return db.tx(async (q) => {
+    const { rows } = await q.query<{ document_id: string }>(
+      `SELECT d.id AS document_id FROM batches b JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice' WHERE b.reference = $1 FOR UPDATE OF b`,
+      [args.batchReference],
+    );
+    const doc = rows[0];
+    if (!doc) throw new ClubError('no_invoice', 'This batch has no invoice.');
+    const { balanceCents } = await invoiceBalance(q, doc.document_id);
+    if (refundQuestionCents(balanceCents, await refundsOfInvoice(q, doc.document_id)) === 0) {
+      throw new ClubError('nothing_to_decide', 'Nothing is owing because of a refund, so there is nothing to decide.');
+    }
+    const { rows: marked } = await q.query(
+      `INSERT INTO club_refund_owed_again (refund_id, decided_at, decided_by)
+       SELECT r.id, $2, $3 FROM club_refunds r WHERE r.document_id = $1 AND NOT EXISTS (SELECT 1 FROM club_refund_owed_again o WHERE o.refund_id = r.id)
+       RETURNING refund_id`,
+      [doc.document_id, args.now, args.by],
+    );
+    log('club_refund_owed_again', { batch: args.batchReference, refunds: marked.length });
+    return marked.length;
+  });
 }
 
 /**

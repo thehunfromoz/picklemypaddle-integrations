@@ -25,6 +25,15 @@ const isBatch = (reference: string) => reference.startsWith('PMPB-');
 /** Where a document's reference opens in the admin. */
 export const referenceHref = (reference: string) => (isBatch(reference) ? `/admin/batches/${reference}` : `/admin/orders/${reference}`);
 
+/** SCRUM-116 UAT: a later adjustment note's earlier notes on the same invoice, and the total credited. */
+function earlierNotesBlock(s: DocumentView['snapshot'], href: (number: string) => string): Html {
+  return html`<div class="doc-earlier" data-testid="earlier-notes">
+<p><strong>Earlier ${s.heading.toLowerCase()}s on this invoice</strong></p>
+<ul>${s.earlierNotes!.map((n) => html`<li><a href="${href(n.number)}">${n.number}</a> of ${documentDate(n.issuedOn)}: ${documentMoney(n.totalCents)}</li>`)}</ul>
+<p><strong>Total credited on this invoice: ${documentMoney(s.totalCreditedCents ?? 0)}</strong></p>
+</div>`;
+}
+
 /** The document itself, as on paper. Shared shape with the site's printable page. */
 export function documentBody(v: DocumentView): Html {
   const s = v.snapshot;
@@ -66,6 +75,7 @@ ${s.test ? html`<p class="doc-test">TEST DOCUMENT from the staging site: not a r
     ${s.subtotalCents === undefined ? html`<tr><td colspan="4" class="gst">${s.gstLine}</td></tr>` : ''}
   </tfoot>
 </table>
+${s.earlierNotes?.length ? earlierNotesBlock(s, (n) => `/admin/documents/${n}`) : ''}
 ${paid ? html`<p class="doc-paid">${paid}</p>` : ''}
 ${shownNotes(v).map((n) => html`<p class="small">${n}</p>`)}
 </article>`;

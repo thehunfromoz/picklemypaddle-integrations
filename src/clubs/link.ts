@@ -14,7 +14,7 @@
 import type { Db, Queryable } from '../db/db.js';
 import { enqueueClubLinkEmails } from '../email/outbox.js';
 import { hashToken, TOKEN_RE } from '../orders/model.js';
-import { BATCH_STATUS_LABELS, ClubError, expectedBackBy, type BatchMethod, type BatchStatus } from './clubs.js';
+import { BATCH_STATUS_LABELS, ClubError, expectedBackBy, isSettledByNote, type BatchMethod, type BatchStatus } from './clubs.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS } from '../orders/dates.js';
 import { CLUB_SETTLED_SQL } from './balance.js';
 
@@ -221,6 +221,13 @@ export type ClubPageView =
   | { active: true; club: { name: string }; batches: ClubPageBatch[]; canPayByCard: boolean; test: boolean }
   | { active: false; test: boolean };
 
+/** The club's words for a batch's status (SCRUM-95; "Settled" for an invoice written off in full, SCRUM-116 UAT). */
+function clubStatusLabel(r: { status: BatchStatus; returned_on: string | null }, settled: boolean): string {
+  const paid = settled ? 'Settled' : 'Paid';
+  if (r.status === 'paid') return r.returned_on ? paid : `${paid}: on its way back soon`;
+  return r.status === 'expected' ? 'On its way to us' : BATCH_STATUS_LABELS[r.status];
+}
+
 /** What the club page shows, or null for a link that isn't valid (wrong or replaced). */
 export async function clubPageForToken(q: Queryable, token: unknown, opts: { isProduction: boolean; canPayByCard: boolean }): Promise<ClubPageView | null> {
   const club = await clubForLinkToken(q, token);
@@ -243,11 +250,15 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
   );
   const batches = rows.map((r): ClubPageBatch => {
     const turnaroundDays = r.turnaround_days === null ? TURNAROUND_BUSINESS_DAYS : Number(r.turnaround_days);
+    const notes = typeof r.adjustments === 'string' ? (JSON.parse(r.adjustments) as { number: string; totalCents: number }[]) : r.adjustments ?? [];
+    const writtenOffCents = notes.reduce((n, a) => n + Number(a.totalCents), 0);
+    // SCRUM-116 UAT: written off in full with nothing paid reads "Settled", not "Paid".
+    const settled = r.invoice_total !== null && isSettledByNote({ totalCents: Number(r.invoice_total), writtenOffCents, paidCents: Number(r.invoice_paid ?? 0) - writtenOffCents });
     return {
       reference: r.reference,
       method: r.method,
       status: r.status,
-      statusLabel: r.status === 'paid' && !r.returned_on ? 'Paid: on its way back soon' : r.status === 'expected' ? 'On its way to us' : BATCH_STATUS_LABELS[r.status],
+      statusLabel: clubStatusLabel(r, settled),
       collectedOn: r.collected_on,
       paddleCount: Number(r.paddle_count),
       unchangedCount: Number(r.unchanged_count),
@@ -258,7 +269,7 @@ export async function clubPageForToken(q: Queryable, token: unknown, opts: { isP
         ? {
             number: r.invoice_number, totalCents: Number(r.invoice_total), balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0),
             // SCRUM-116: adjustment notes against the invoice (numbers and amounts only).
-            adjustments: (typeof r.adjustments === 'string' ? (JSON.parse(r.adjustments) as { number: string; totalCents: number }[]) : r.adjustments ?? []).map((a) => ({ number: a.number, totalCents: Number(a.totalCents) })),
+            adjustments: notes.map((a) => ({ number: a.number, totalCents: Number(a.totalCents) })),
           }
         : null,
     };

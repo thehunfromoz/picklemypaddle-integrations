@@ -13,7 +13,8 @@ import type { BatchStatus } from '../clubs/model.js';
 import { batchUnder, type ListedBatch } from './order-list.js';
 import { promiseOf } from '../orders/queue.js';
 import { REVIEW_REMINDER_DAYS } from '../orders/review-reminder.js';
-import { CLUB_SETTLED_SQL } from '../clubs/balance.js';
+import { CLUB_SETTLED_SQL, CLUB_WRITTEN_OFF_SQL } from '../clubs/balance.js';
+import { isSettledByNote } from '../clubs/clubs.js';
 
 /** Statuses that carry a "back in the post by" promise (SCRUM-73). */
 const PROMISED: ReadonlySet<OrderStatus> = new Set(['in_queue', 'regritted']);
@@ -135,11 +136,11 @@ export async function listOrders(db: Db, statuses: readonly OrderStatus[], now: 
 export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | OrderStatus, now: Date): Promise<ListedBatch[]> {
   const { rows } = await db.query<{
     reference: string; club_name: string; is_test: boolean; status: BatchStatus; created_at: Date; status_changed_at: Date;
-    paddle_count: number; returned_on: string | null; due_on: string | null; total_cents: number | null; paid_cents: number | null;
+    paddle_count: number; returned_on: string | null; due_on: string | null; total_cents: number | null; paid_cents: number | null; written_off_cents: number | null;
   }>(
     `SELECT b.reference, c.name AS club_name, c.is_test, b.status, b.created_at, b.status_changed_at, b.paddle_count,
             b.returned_on::text AS returned_on, d.due_on::text AS due_on, d.total_cents,
-            ${CLUB_SETTLED_SQL('d')} AS paid_cents
+            ${CLUB_SETTLED_SQL('d')} AS paid_cents, ${CLUB_WRITTEN_OFF_SQL('d')} AS written_off_cents
        FROM batches b JOIN clubs c ON c.id = b.club_id
        LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'`,
   );
@@ -157,6 +158,8 @@ export async function listBatchesForOrders(db: Db, filter: 'waiting' | 'all' | O
       awaitingReturn: r.status === 'paid' && r.returned_on === null,
       invoiceOverdue: r.status === 'invoiced' && !!r.due_on && r.due_on < today && Number(r.total_cents ?? 0) - Number(r.paid_cents ?? 0) > 0,
       owing: r.status === 'returned' && r.total_cents !== null && Number(r.total_cents) - Number(r.paid_cents ?? 0) > 0,
+      // SCRUM-116 UAT: written off in full with nothing paid reads "Settled".
+      settled: r.total_cents !== null && isSettledByNote({ totalCents: Number(r.total_cents), writtenOffCents: Number(r.written_off_cents ?? 0), paidCents: Number(r.paid_cents ?? 0) - Number(r.written_off_cents ?? 0) }),
     }))
     .filter((b) => (filter === 'all' ? true : filter === 'waiting' ? b.status === 'expected' || b.status === 'collected' || b.awaitingReturn : batchUnder(b) === filter));
 }

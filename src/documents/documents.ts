@@ -66,6 +66,13 @@ export interface DocumentLine {
 }
 
 /** Everything a document shows, fixed at issue. `v` is the snapshot format. */
+/** An earlier adjustment note on the same invoice, as listed on a later one. */
+export interface EarlierNote {
+  number: string;
+  issuedOn: string;
+  totalCents: number;
+}
+
 export interface DocumentSnapshot {
   v: 1;
   number: string;
@@ -82,6 +89,13 @@ export interface DocumentSnapshot {
   reference: string;
   /** Credit notes: the document they adjust. */
   refersTo?: { number: string; issuedOn: string };
+  /**
+   * SCRUM-116 (UAT 10 Dec 2026): an adjustment note issued after others on the same invoice lists them,
+   * oldest first, and the total credited on the invoice with this one. Absent on a first note and on
+   * notes issued before this was added.
+   */
+  earlierNotes?: EarlierNote[];
+  totalCreditedCents?: number;
   lines: DocumentLine[];
   /** GST-exclusive documents (club invoices once registered): the lines' sum before GST. */
   subtotalCents?: number;
@@ -286,11 +300,13 @@ export function adjustmentNoteSnapshot(
   lines: DocumentLine[],
   amounts: { subtotalCents: number; gstCents: number },
   seller: Seller,
+  earlier: EarlierNote[] = [],
 ): DocumentSnapshot {
   if (!lines.length || amounts.subtotalCents <= 0 || !Number.isInteger(amounts.subtotalCents) || !Number.isInteger(amounts.gstCents) || amounts.gstCents < 0) {
     throw new DocumentError('bad_amount', 'An adjustment note is for a positive amount.');
   }
   const exclusive = invoice.treatment === 'gst_exclusive';
+  const totalCents = amounts.subtotalCents + (exclusive ? amounts.gstCents : 0);
   return finish({
     number,
     kind: 'credit_note',
@@ -301,9 +317,12 @@ export function adjustmentNoteSnapshot(
     buyer: invoice.buyer,
     reference: invoice.reference,
     refersTo: { number: invoice.number, issuedOn: invoice.issuedOn },
+    ...(earlier.length
+      ? { earlierNotes: earlier.map((n) => ({ number: n.number, issuedOn: n.issuedOn, totalCents: n.totalCents })), totalCreditedCents: earlier.reduce((sum, n) => sum + n.totalCents, totalCents) }
+      : {}),
     lines,
     ...(exclusive ? { subtotalCents: amounts.subtotalCents } : {}),
-    totalCents: amounts.subtotalCents + (exclusive ? amounts.gstCents : 0),
+    totalCents,
     notes: [`This reduces the amount of invoice ${invoice.number}.`],
   });
 }
@@ -345,6 +364,7 @@ function finish(d: Draft): DocumentSnapshot {
     buyer: d.buyer,
     reference: d.reference,
     ...(d.refersTo ? { refersTo: d.refersTo } : {}),
+    ...(d.earlierNotes?.length ? { earlierNotes: d.earlierNotes, totalCreditedCents: d.totalCreditedCents } : {}),
     lines: d.lines,
     ...(subtotal !== undefined ? { subtotalCents: subtotal } : {}),
     totalCents: d.totalCents,
@@ -636,6 +656,12 @@ export async function clubDocumentForToken(q: Queryable, token: unknown, number:
        FROM documents d JOIN batches b ON b.id = d.batch_id
       WHERE d.number = $3
         AND (EXISTS (SELECT 1 FROM document_tokens t WHERE t.document_id = d.id AND t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2)
+             -- SCRUM-116 UAT: a later adjustment note links to the earlier ones on the same invoice, so its
+             -- emailed link opens those too (other notes on that invoice only, never the invoice or another batch).
+             OR (d.kind = 'credit_note' AND EXISTS (
+                   SELECT 1 FROM document_tokens t JOIN documents td ON td.id = t.document_id
+                    WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.created_at > $2
+                      AND td.kind = 'credit_note' AND td.refers_to = d.refers_to))
              OR ${CLUB_LINK_OWNS_BATCH('$1')})`,
     [createHash('sha256').update(token, 'utf8').digest(), new Date(now.getTime() - CLUB_LINK_DAYS * 86_400_000), number],
   );

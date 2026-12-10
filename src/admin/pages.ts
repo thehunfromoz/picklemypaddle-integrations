@@ -178,7 +178,7 @@ function listRow(r: ListRow): Html {
   <td>Club</td>
   <td><a class="ref" href="/admin/batches/${b.reference}">${b.reference}</a>${testBadge(b.isTest)}</td>
   <td>${b.clubName}</td><td>${b.paddles}</td>
-  <td><span class="badge">${BATCH_STATUS_LABELS[b.status]}</span></td>
+  <td><span class="badge">${b.status === 'paid' && b.settled ? 'Settled' : BATCH_STATUS_LABELS[b.status]}</span></td>
   <td>${day(b.createdAt)}</td><td>${day(b.statusChangedAt)}</td>
   <td>${b.invoiceOverdue ? html`<span class="badge overdue">Invoice overdue</span>` : ''}${b.awaitingReturn ? html`<span class="badge due">To take back</span>` : ''}${b.owing ? html`<span class="badge due">Owing after a refund</span>` : ''}</td>
 </tr>`;

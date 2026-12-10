@@ -26,7 +26,7 @@ import { isValidAbn } from '../pricing/terms.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 import { type BatchStatus, type ClubStatus } from './model.js';
-import { CLUB_SETTLED_SQL, OPEN_BATCH_SQL } from './balance.js';
+import { CLUB_SETTLED_SQL, CLUB_WRITTEN_OFF_SQL, OPEN_BATCH_SQL } from './balance.js';
 export { BATCH_STATUSES, CLUB_STATUSES, type BatchStatus, type ClubStatus } from './model.js';
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
   expected: 'Expected',
@@ -127,7 +127,41 @@ export interface Batch {
   /** SCRUM-96: why Attila rejected an expected box (the club was told), if he did. */
   cancelReason: string | null;
   /** The invoice issued when the batch was re-gritted, if any, and what is still owing on it. */
-  invoice: { id: string; number: string; totalCents: number; dueOn: string | null; balanceCents: number } | null;
+  invoice: BatchInvoice | null;
+}
+
+/**
+ * A batch's invoice in brief (SCRUM-116 UAT, 10 Dec 2026): the invoice as issued, what adjustment notes
+ * took off it, what the club is charged now, what it has paid (less money paid back) and what is owing.
+ */
+export interface BatchInvoice {
+  id: string;
+  number: string;
+  /** As issued. */
+  totalCents: number;
+  dueOn: string | null;
+  /** The adjustment notes' totals (GST included). */
+  writtenOffCents: number;
+  /** The invoice less the notes. */
+  chargedCents: number;
+  /** Payments received less money paid back. */
+  paidCents: number;
+  /** Owing now (negative: overpaid). */
+  balanceCents: number;
+  /** Written off in full with nothing kept from the club: shown as Settled, not Paid. */
+  settledByNote: boolean;
+}
+
+/** True when a written-off invoice had nothing paid towards it: "Settled" rather than "Paid". */
+export const isSettledByNote = (i: Pick<BatchInvoice, 'totalCents' | 'writtenOffCents' | 'paidCents'>) =>
+  i.writtenOffCents > 0 && i.writtenOffCents >= i.totalCents && i.paidCents <= 0;
+
+function invoiceSummary(r: { invoice_id: string | null; invoice_number: string | null; invoice_total: number | null; invoice_due: string | null; invoice_paid: number | null; invoice_written_off: number | null }): BatchInvoice {
+  const totalCents = Number(r.invoice_total);
+  const writtenOffCents = Number(r.invoice_written_off ?? 0);
+  const paidCents = Number(r.invoice_paid ?? 0) - writtenOffCents;
+  const inv = { id: String(r.invoice_id), number: r.invoice_number!, totalCents, dueOn: r.invoice_due, writtenOffCents, chargedCents: totalCents - writtenOffCents, paidCents, balanceCents: totalCents - Number(r.invoice_paid ?? 0) };
+  return { ...inv, settledByNote: isSettledByNote(inv) };
 }
 
 /**
@@ -342,7 +376,7 @@ const BATCH_SELECT = `
          b.method, b.inbound_tracking, b.return_tracking, b.paddle_count, b.returned_on::text AS returned_on, b.unchanged_count, b.notes, b.turnaround_days, b.return_label, b.return_postage_reason,
          b.posted_on::text AS posted_on, b.cancel_reason,
          d.id AS invoice_id, d.number AS invoice_number, d.total_cents AS invoice_total, d.due_on::text AS invoice_due,
-         ${CLUB_SETTLED_SQL('d')} AS invoice_paid
+         ${CLUB_SETTLED_SQL('d')} AS invoice_paid, ${CLUB_WRITTEN_OFF_SQL('d')} AS invoice_written_off
     FROM batches b JOIN clubs c ON c.id = b.club_id
     LEFT JOIN documents d ON d.batch_id = b.id AND d.kind = 'invoice'`;
 
@@ -371,6 +405,7 @@ interface BatchRow {
   invoice_total: number | null;
   invoice_due: string | null;
   invoice_paid: number | null;
+  invoice_written_off: number | null;
 }
 
 const toBatch = (r: BatchRow): Batch => ({
@@ -394,7 +429,7 @@ const toBatch = (r: BatchRow): Batch => ({
   postedOn: r.posted_on,
   cancelReason: r.cancel_reason,
   invoice: r.invoice_id && r.invoice_number
-    ? { id: String(r.invoice_id), number: r.invoice_number, totalCents: Number(r.invoice_total), dueOn: r.invoice_due, balanceCents: Number(r.invoice_total) - Number(r.invoice_paid ?? 0) }
+    ? invoiceSummary(r)
     : null,
 });
 

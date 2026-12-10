@@ -63,6 +63,27 @@ export async function invoiceLineStandings(q: Queryable, invoiceId: string): Pro
     .filter((l) => l.amountCents > 0);
 }
 
+/**
+ * SCRUM-116 UAT: a write-off of `owingCents` (what the club owes, GST included), spread over the
+ * invoice's lines in order as the write-off form takes it: before GST once registered, each line up to
+ * what is left of it, the whole up to what the invoice can still take. For the batch page's
+ * "Write off the refunded A$x".
+ */
+export async function writeOffSuggestion(q: Queryable, invoiceId: string, owingCents: number): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  const { rows } = await q.query<{ snapshot: string }>(`SELECT snapshot FROM documents WHERE id = $1 AND kind = 'invoice'`, [invoiceId]);
+  if (!rows[0] || owingCents <= 0) return out;
+  const exclusive = (JSON.parse(rows[0].snapshot) as DocumentSnapshot).treatment === 'gst_exclusive';
+  let left = Math.min(exclusive ? Math.round((owingCents * 100) / (100 + GST_PERCENT)) : owingCents, await writeOffCapacity(q, invoiceId));
+  for (const line of await invoiceLineStandings(q, invoiceId)) {
+    if (left <= 0) break;
+    const take = Math.min(line.remainingCents, left);
+    if (take > 0) out.set(line.index, take);
+    left -= take;
+  }
+  return out;
+}
+
 /** What an invoice can still be written off by in all: its amount before GST (its total before registration) less the notes so far. */
 export async function writeOffCapacity(q: Queryable, invoiceId: string): Promise<number> {
   const { rows } = await q.query<{ snapshot: string; prior: number }>(
@@ -196,7 +217,13 @@ export async function writeOffInvoiceLines(
       const lines = wanted
         .sort(([a], [z]) => a - z)
         .map(([index, cents]) => ({ description: `Adjustment to: ${standings.get(index)!.description}`, quantity: 1, unitCents: cents, amountCents: cents }));
-      const snap = adjustmentNoteSnapshot(number, issuedOn, invoice, lines, { subtotalCents: sub, gstCents: gst }, args.seller);
+      // SCRUM-116 UAT: a later note lists the earlier ones on the invoice and the total credited.
+      const { rows: earlier } = await q.query<{ number: string; issued_on: string; total_cents: number }>(
+        `SELECT number, issued_on::text AS issued_on, total_cents FROM documents WHERE refers_to = $1 AND kind = 'credit_note' ORDER BY id`,
+        [b.invoice_id],
+      );
+      const snap = adjustmentNoteSnapshot(number, issuedOn, invoice, lines, { subtotalCents: sub, gstCents: gst }, args.seller,
+        earlier.map((n) => ({ number: n.number, issuedOn: n.issued_on, totalCents: Number(n.total_cents) })));
       const noteId = await issueDocument(q, snap, { batchId: b.batch_id, refersTo: b.invoice_id, now: args.now });
       for (const [index, cents] of wanted) {
         const line = standings.get(index)!;
