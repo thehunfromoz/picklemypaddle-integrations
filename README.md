@@ -117,6 +117,7 @@ links. Until then it changes nothing, so no working link is ever lost.
 | Orders per email address | 3 per 24 hours (`ORDER_LIMIT_PER_EMAIL_DAY`) |
 | "Email me my links" | 3 per address per day, 10 per IP per hour |
 | Discount-code checks (the form's, plus each submitted order that carries a code) | 20 per IP per hour (`DISCOUNT_CHECK_LIMIT_PER_IP_HOUR`) |
+| Status and receipt page lookups (`/api/orders/status` and `/document`, one count; unknown tokens count too, SCRUM-128) | 120 per IP per hour (`STATUS_LIMIT_PER_IP_HOUR`); over it, a `429`, and the site tells the customer their link is fine and to try again shortly |
 | Request timeout | 120 s |
 
 The client IP is the socket peer, or the right-most `X-Forwarded-For` entry when the peer is in

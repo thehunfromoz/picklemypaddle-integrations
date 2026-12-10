@@ -56,8 +56,8 @@ describe('loadConfig', () => {
       const c = loadConfig(base);
       expect(c.PHOTO_DIR).toBe('/data/photos');
       expect(c.TRUSTED_PROXIES).toEqual([]);
-      expect([c.ORDER_LIMIT_PER_IP_HOUR, c.ORDER_LIMIT_PER_EMAIL_DAY, c.LINKS_LIMIT_PER_EMAIL_DAY, c.LINKS_LIMIT_PER_IP_HOUR, c.ORDER_MIN_FILL_SECONDS])
-        .toEqual([5, 3, 3, 10, 3]);
+      expect([c.ORDER_LIMIT_PER_IP_HOUR, c.ORDER_LIMIT_PER_EMAIL_DAY, c.LINKS_LIMIT_PER_EMAIL_DAY, c.LINKS_LIMIT_PER_IP_HOUR, c.ORDER_MIN_FILL_SECONDS, c.STATUS_LIMIT_PER_IP_HOUR])
+        .toEqual([5, 3, 3, 10, 3, 120]);
       expect(loadConfig({ ...base, TRUSTED_PROXIES: 'gateway, 10.0.0.0/8' }).TRUSTED_PROXIES).toEqual(['gateway', '10.0.0.0/8']);
     });
 
@@ -69,6 +69,8 @@ describe('loadConfig', () => {
       const prod = { ...base, APP_ENV: 'production', RESEND_API_KEY: resendKey };
       expect(problems({ ...prod, ORDER_LIMIT_PER_IP_HOUR: '6' })[0]).toMatch(/^ORDER_LIMIT_PER_IP_HOUR can't be relaxed in production/);
       expect(problems({ ...prod, ORDER_MIN_FILL_SECONDS: '1' })[0]).toMatch(/^ORDER_MIN_FILL_SECONDS can't be relaxed in production/);
+      expect(problems({ ...prod, STATUS_LIMIT_PER_IP_HOUR: '121' })[0]).toMatch(/^STATUS_LIMIT_PER_IP_HOUR can't be relaxed in production/);
+      expect(loadConfig({ ...prod, STATUS_LIMIT_PER_IP_HOUR: '60' }).STATUS_LIMIT_PER_IP_HOUR).toBe(60);
       expect(loadConfig({ ...prod, ORDER_LIMIT_PER_IP_HOUR: '2', ORDER_MIN_FILL_SECONDS: '5' }).ORDER_LIMIT_PER_IP_HOUR).toBe(2);
     });
   });
