@@ -5,6 +5,7 @@
  *    note) and alerts Attila (reference and admin link only). Any Active club with an accepted
  *    agreement; at most 3 on their way. Confirming arrival makes it Collected, the turnaround
  *    counting from arrival, and emails the receipt; rejecting cancels it with a reason the club gets.
+ *  SCRUM-130: announcing a box tells both contacts (no link, no token, no note).
  *  - At the visit, "Record the batch" on a confirmed pickup makes the batch (the request's turnaround)
  *    and closes the request as Picked up, in one transaction; that frees a place under the cap of 3.
  *  - Expected boxes are waiting on Attila (Orders page), sit under Submitted, aren't mirrored to
@@ -72,7 +73,7 @@ type PageBody = { batches: { reference: string; status: string; statusLabel: str
 const pageOf = async (token: string) => (await (await api('page', { token })).json()) as PageBody;
 
 describe('"I’ve posted a box"', () => {
-  it('makes an Expected batch with the count, day posted and tracking; Attila’s alert has the reference and admin link only; no club email', async () => {
+  it('makes an Expected batch with the count, day posted and tracking; Attila’s alert has the reference and admin link only; both contacts are told (SCRUM-130)', async () => {
     const { club: c, token } = await club();
     const r = await post(token);
     expect(r.status).toBe(201);
@@ -81,13 +82,45 @@ describe('"I’ve posted a box"', () => {
     const b = (await findBatch(t.db, reference))!;
     expect(b).toMatchObject({ clubId: c.id, status: 'expected', method: 'post', paddleCount: 9, postedOn: '2026-12-07', inboundTracking: '33ABC123456', notes: 'From the club: Two are for Sam.' });
     const sent = await sendMail();
-    expect(sent.map((m) => m.to)).toEqual([ALERT_TO]);
-    expect(sent[0]!.subject).toBe(`[TEST] Box on its way: ${reference}`);
-    expect(sent[0]!.text).toContain(`https://admin.test/admin/batches/${reference}`);
-    expect(sent[0]!.text).not.toContain('Inner West');
-    expect(sent[0]!.text).not.toContain('Sam');
+    expect(sent.map((m) => m.to).sort()).toEqual([ALERT_TO, BILLING, CONTACT].sort());
+    const alert = sent.find((m) => m.to === ALERT_TO)!;
+    expect(alert.subject).toBe(`[TEST] Box on its way: ${reference}`);
+    expect(alert.text).toContain(`https://admin.test/admin/batches/${reference}`);
+    expect(alert.text).not.toContain('Inner West');
+    expect(alert.text).not.toContain('Sam');
     const page = await pageOf(token);
     expect(page.batches).toEqual([expect.objectContaining({ reference, status: 'expected', statusLabel: 'On its way to us', expectedBackBy: null })]);
+  });
+
+  it('the contacts’ note says what was announced and how to report a misuse, with no link, token or note text (SCRUM-130 AC2, AC3)', async () => {
+    const { token } = await club();
+    const reference = await refOf(await post(token));
+    const sent = (await sendMail()).filter((m) => m.to !== ALERT_TO);
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m.subject).toBe(`[TEST] Box ${reference} announced`);
+      expect(m.text).toContain(reference);
+      expect(m.text).toContain('Inner West PC');
+      expect(m.text).toContain('9');
+      expect(m.text).toContain('7 December 2026');
+      expect(m.text).toContain('33ABC123456');
+      expect(m.text).toMatch(/wasn.t you/);
+      expect(m.text).not.toContain('Two are for Sam'); // the club's own note stays out
+      expect(m.text).not.toMatch(/\/club#|[A-Za-z0-9_-]{43}/);
+    }
+  });
+
+  it('one address for both contacts gets one note (SCRUM-130 AC1, AC2)', async () => {
+    const { club: c, token } = await club();
+    await t.db.query('UPDATE clubs SET contact_email = billing_email WHERE id = $1', [c.id]);
+    await post(token);
+    expect((await sendMail()).map((m) => m.to).sort()).toEqual([ALERT_TO, BILLING].sort());
+  });
+
+  it('a refused announcement (no agreement, too many on their way) sends nothing (SCRUM-130 AC7)', async () => {
+    const { token } = await club({ agreement: false });
+    expect((await post(token)).status).toBe(409);
+    expect(await sendMail()).toEqual([]);
   });
 
   it('checks the form: 1 to 500 paddles, posted today or in the last 14 days, a valid tracking number, a note up to 1000', () => {

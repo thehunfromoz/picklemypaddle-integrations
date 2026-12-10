@@ -7,7 +7,8 @@
  *
  * Nothing secret is queued. Each email is rendered from the order as it is when the email goes
  * out, and an email that carries a status link mints a fresh token for that send (only its hash
- * is stored); if the send fails, that token is deleted again.
+ * is stored); if the send certainly failed (a render
+ * error or a refusal), that token is deleted again; after a timeout it is kept, as the email may have gone.
  *
  * Outside production, mail reaches only EMAIL_ALLOWLIST; anything else is recorded as
  * `suppressed` and never sent. Smoke-test orders queue nothing at all.
@@ -97,7 +98,9 @@ export interface EmailPayload {
   batchId?: string;
   /** SCRUM-96: the pickup request this email or alert is about (club_requests.reference), and what happened. */
   pickupReference?: string;
-  pickupEvent?: 'accepted' | 'rejected' | 'cancelled';
+  pickupEvent?: 'requested' | 'accepted' | 'rejected' | 'cancelled';
+  /** SCRUM-130: with batchId, the club's own announcement of a posted box (the note to its contacts). */
+  boxEvent?: 'announced';
 }
 
 // ── Allow-list ────────────────────────────────────────────────────────────────
@@ -242,6 +245,10 @@ interface OrderFacts {
   discount_kind: DiscountKind | null;
   discount_value: number | null;
 }
+
+/** A Postgres array read back as an array or, by some drivers, as '{a,b}' text. */
+const pgList = (v: string[] | string): string[] =>
+  Array.isArray(v) ? v.map(String) : v.replace(/^\{|\}$/g, '').split(',').filter(Boolean).map((s) => s.replace(/^"|"$/g, ''));
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name.trim();
 
@@ -391,10 +398,14 @@ async function sendOne(deps: OutboxDeps, row: OutboxRow, now: Date): Promise<key
     log('email_sent', { ...ref, reference: order.reference, attempt: row.attempts });
     return 'sent';
   } catch (err) {
-    if (tokenId) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch(() => undefined);
     const code = err instanceof SendError ? err.code : `render:${(err as Error)?.name ?? 'error'}`;
     // A template that can't render won't render next time either.
     const permanent = err instanceof SendError ? err.permanent : true;
+    // SCRUM-99: delete the token only when the email certainly didn't go (a render error or a refusal).
+    // A temporary failure (a timeout, say) may still have been delivered, and the retry reuses the
+    // idempotency key, so the provider drops it: that delivered email's link must keep working. A kept
+    // token is harmless: only its hash is stored and it expires with the order's links.
+    if (tokenId && permanent) await db.query('DELETE FROM status_tokens WHERE id = $1', [tokenId]).catch((e) => logError('token_cleanup_failed', e, { ...ref, reference: order.reference }));
     if (permanent || row.attempts >= MAX_ATTEMPTS) {
       await settle(db, row.id, { state: 'failed', error: code }, now);
       logError('email_failed', err, { ...ref, reference: order.reference, code, attempt: row.attempts });
@@ -578,9 +589,9 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
   // SCRUM-111: the email for a batch just picked up or received, the club's record that we have the paddles.
   let batchReceived: TemplateContext['batchReceived'];
   if (payload.batchId) {
-    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null; posted_on: string | null; cancel_reason: string | null }>(
+    const { rows: bs } = await db.query<{ reference: string; method: 'pickup' | 'post'; paddle_count: number; collected_on: string; turnaround_days: number | null; status: BatchStatus; returned_on: string | null; posted_on: string | null; cancel_reason: string | null; inbound_tracking: string | null }>(
       `SELECT reference, method, paddle_count, collected_on::text AS collected_on, turnaround_days, status, returned_on::text AS returned_on,
-              posted_on::text AS posted_on, cancel_reason
+              posted_on::text AS posted_on, cancel_reason, inbound_tracking
          FROM batches WHERE id = $1 AND club_id = $2`,
       [payload.batchId, row.club_id],
     );
@@ -598,13 +609,16 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
       // SCRUM-96: a box the club posted, and why it was rejected (for club_posted and its alert).
       postedOn: b.posted_on,
       cancelReason: b.cancel_reason,
+      // SCRUM-130: the note to the club's contacts that a box was announced (the club's own note is never in it).
+      ...(payload.boxEvent === 'announced' ? { announced: true, tracking: b.inbound_tracking } : {}),
     };
   }
   // SCRUM-96: a pickup request, for its alert or the club's email about it.
   let pickup: TemplateContext['pickup'];
   if (payload.pickupReference) {
-    const { rows: ps } = await db.query<{ reference: string; status: string; paddle_estimate: number; pickup_on: string | null; pickup_window: string | null; turnaround_days: number | null; reason: string | null }>(
-      `SELECT reference, status, paddle_estimate, pickup_on::text AS pickup_on, pickup_window, turnaround_days, reason
+    const { rows: ps } = await db.query<{ reference: string; status: string; paddle_estimate: number; pickup_on: string | null; pickup_window: string | null; turnaround_days: number | null; reason: string | null; preferred_days: string[] | string; windows: string[] | string }>(
+      `SELECT reference, status, paddle_estimate, pickup_on::text AS pickup_on, pickup_window, turnaround_days, reason,
+              ARRAY(SELECT d::text FROM unnest(preferred_days) AS d ORDER BY d) AS preferred_days, windows
          FROM club_requests WHERE reference = $1 AND club_id = $2`,
       [payload.pickupReference, row.club_id],
     );
@@ -621,6 +635,8 @@ async function sendClubEmail(deps: OutboxDeps, row: OutboxRow, now: Date): Promi
       window: p.pickup_window,
       turnaroundDays: p.turnaround_days === null ? null : Number(p.turnaround_days),
       reason: p.reason,
+      preferredDays: pgList(p.preferred_days),
+      windows: pgList(p.windows),
     };
   }
   // The billing contact is greeted by their name; anyone else (the enquiry's contact) by theirs.

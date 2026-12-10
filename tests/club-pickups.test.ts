@@ -4,7 +4,8 @@
  *  AC1 From its private link an Active club with an accepted agreement, set to local pickup, asks for a
  *      pickup: at least 5 paddles (agreement 4.2), 1 to 5 days from 3 business days ahead (4.1, NSW
  *      holidays skipped), morning/afternoon/evening, a note. At most 3 open. Attila's alert has the
- *      reference and admin link only; the club gets no email for the request itself.
+ *      reference and admin link only. SCRUM-130: both of the club's contacts are told a request was made
+ *      (no link, no token, no note text), so a link in the wrong hands is noticed quickly.
  *  AC2 In admin: accept (date, window typed, turnaround), reject with a reason, cancel a confirmed one.
  *      The club's contacts are emailed each time and its page shows it.
  *  AC5 No accepted agreement: no pickup. Post-only clubs see why and are pointed to post.
@@ -66,7 +67,7 @@ const ask = (token: string, over: Record<string, unknown> = {}) => api('pickup',
 const pageOf = async (token: string) => (await (await api('page', { token })).json()) as { pickups: { canRequest: boolean; blockText: string | null; postOnly: boolean; earliest: string; requests: { reference: string; status: string; statusLabel: string; pickupOn: string | null; pickupWindow: string | null; reason: string | null }[] } | null };
 
 describe('AC1: the club asks for a pickup', () => {
-  it('records the request, alerts Attila with the reference and admin link only, and emails the club nothing', async () => {
+  it('records the request, alerts Attila with the reference and admin link only, and tells both contacts (SCRUM-130)', async () => {
     const { club, token } = await pickupClub();
     const r = await ask(token);
     expect(r.status).toBe(201);
@@ -75,15 +76,54 @@ describe('AC1: the club asks for a pickup', () => {
     const p = (await findPickup(t.db, reference))!;
     expect(p).toMatchObject({ clubId: club.id, status: 'requested', paddleEstimate: 12, preferredDays: [EARLIEST, '2026-12-12'], windows: ['morning', 'evening'], note: 'Courts 3 and 4, ask at the kiosk.' });
     const sent = await sendMail();
-    expect(sent.map((m) => m.to)).toEqual([ALERT_TO]);
-    expect(sent[0]!.subject).toBe(`[TEST] Pickup request ${reference}`);
-    expect(sent[0]!.text).toContain(`https://admin.test/admin/pickups/${reference}`);
+    expect(sent.map((m) => m.to).sort()).toEqual([ALERT_TO, BILLING, CONTACT].sort());
+    const alert = sent.find((m) => m.to === ALERT_TO)!;
+    expect(alert.subject).toBe(`[TEST] Pickup request ${reference}`);
+    expect(alert.text).toContain(`https://admin.test/admin/pickups/${reference}`);
     // No club details, note or count in the alert.
-    expect(sent[0]!.text).not.toContain('Inner West');
-    expect(sent[0]!.text).not.toContain('kiosk');
-    expect(sent[0]!.text).not.toContain('12');
+    expect(alert.text).not.toContain('Inner West');
+    expect(alert.text).not.toContain('kiosk');
+    expect(alert.text).not.toContain('12');
     const page = await pageOf(token);
     expect(page.pickups!.requests).toEqual([expect.objectContaining({ reference, status: 'requested', statusLabel: 'Waiting for us' })]);
+  });
+
+  it('the contacts’ note says what was asked and how to report a misuse, with no link, token or note text (SCRUM-130 AC1, AC3)', async () => {
+    const { token } = await pickupClub();
+    const { reference } = (await (await ask(token)).json()) as { reference: string };
+    const sent = (await sendMail()).filter((m) => m.to !== ALERT_TO);
+    expect(sent).toHaveLength(2);
+    for (const m of sent) {
+      expect(m.subject).toBe(`[TEST] Pickup request ${reference} received`);
+      expect(m.text).toContain(reference);
+      expect(m.text).toContain('Inner West PC');
+      expect(m.text).toContain('12'); // roughly how many paddles
+      expect(m.text).toContain('11 December 2026');
+      expect(m.text).toContain('12 December 2026');
+      expect(m.text).toMatch(/morning/i);
+      expect(m.text).toMatch(/evening/i);
+      expect(m.text).toMatch(/wasn.t you/);
+      expect(m.text).not.toContain('kiosk'); // the club's own note stays out
+      expect(m.text).not.toMatch(/\/club#|[A-Za-z0-9_-]{43}/); // no club link, no token
+      expect(m.replyTo).toBeDefined();
+    }
+    expect(sent.find((m) => m.to === BILLING)!.text).toContain('Hi Jo');
+    expect(sent.find((m) => m.to === CONTACT)!.text).toContain('Hi Sam');
+  });
+
+  it('one address for both contacts gets one note; a request that is refused sends none (SCRUM-130 AC1, AC7)', async () => {
+    const { club, token } = await pickupClub();
+    await t.db.query('UPDATE clubs SET contact_email = billing_email WHERE id = $1', [club.id]);
+    expect((await ask(token, { paddles: 3 })).status).toBe(400); // too few paddles
+    expect(await sendMail()).toEqual([]);
+    expect((await ask(token)).status).toBe(201);
+    expect((await sendMail()).map((m) => m.to).sort()).toEqual([ALERT_TO, BILLING].sort());
+    // Three open is the cap: the fourth is refused and nothing is queued for it.
+    await ask(token);
+    await ask(token);
+    await sendMail();
+    expect((await ask(token)).status).toBe(409);
+    expect(await sendMail()).toEqual([]);
   });
 
   it('the earliest day is 3 business days ahead, skipping weekends and NSW holidays; at most 56 days out', () => {

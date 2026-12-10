@@ -238,7 +238,7 @@ describe('AC4: the Disputed invoices table', () => {
     }));
     const render = (query: Record<string, string>) =>
       clubPage({ admin: { login: 'a', name: null, csrf: 'x' }, isProduction: false, now: t.clock.now }, c, {
-        batches: [], today: '2026-12-10', agreements: [], live: null, pickups: [], disputed, log: [], query: parseClubPageQuery((k) => query[k]),
+        batches: [], today: '2026-12-10', agreements: [], live: null, pickups: [], disputed, log: [], link: { working: false, lastSent: null, lastReplaced: null }, query: parseClubPageQuery((k) => query[k]),
       });
     const shown = (html: string) => [...html.matchAll(/<tr id="disputed-(PMP-INV-\d+)"/g)].map((m) => m[1]);
     const opened = (html: string) => [...html.matchAll(/<tr id="disputed-(PMP-INV-\d+)"[^]*?<details( open)?>/g)].filter((m) => m[2]).map((m) => m[1]);
@@ -262,7 +262,7 @@ describe('SCRUM-125 UAT: the Agreement section', () => {
     }));
     const render = (query: Record<string, string>) =>
       clubPage({ admin: { login: 'a', name: null, csrf: 'x' }, isProduction: false, now: t.clock.now }, c, {
-        batches: [], today: '2026-12-10', agreements, live: null, pickups: [], disputed: [], log: [], query: parseClubPageQuery((k) => query[k]),
+        batches: [], today: '2026-12-10', agreements, live: null, pickups: [], disputed: [], log: [], link: { working: false, lastSent: null, lastReplaced: null }, query: parseClubPageQuery((k) => query[k]),
       });
     const closed = render({});
     expect(closed).toContain('<details class="section" id="agreement" data-testid="agreement-section"><summary><h2>Agreement</h2>');
@@ -281,7 +281,7 @@ describe('SCRUM-125 UAT: the Agreement section', () => {
     expect(render({ ap: '1', lq: 'x' })).toMatch(/<input type="hidden" name="ap" value="1">[^]*name="lq"/);
     expect(render({})).not.toContain('Not sent yet.');
     expect(clubPage({ admin: { login: 'a', name: null, csrf: 'x' }, isProduction: false, now: t.clock.now }, c, {
-      batches: [], today: '2026-12-10', agreements: [], live: null, pickups: [], disputed: [], log: [], query: parseClubPageQuery(() => undefined),
+      batches: [], today: '2026-12-10', agreements: [], live: null, pickups: [], disputed: [], log: [], link: { working: false, lastSent: null, lastReplaced: null }, query: parseClubPageQuery(() => undefined),
     })).toContain('data-testid="agreement-standing">not sent yet</span>');
   });
 });

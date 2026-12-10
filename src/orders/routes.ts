@@ -56,6 +56,8 @@ export interface OrderRouteDeps {
     minFillSeconds: number;
     /** SCRUM-63: discount-code checks per IP per hour (form checks and codes on submit). */
     discountChecksPerIpHour: number;
+    /** SCRUM-128: lookups on the private status and receipt pages, per IP per hour (one count for both). */
+    statusPerIpHour: number;
   };
   now?: () => Date;
   /** The TCP peer's address (the gateway, behind Compose). Overridable for tests. */
@@ -82,6 +84,7 @@ export function orderRoutes(deps: OrderRouteDeps) {
     reviewIp: { bucket: 'review-ip', max: L.linksPerIpHour, windowMs: HOUR },
     discountIp: { bucket: 'discount-ip', max: L.discountChecksPerIpHour, windowMs: HOUR },
     payIp: { bucket: 'pay-ip', max: L.linksPerIpHour, windowMs: HOUR },
+    statusIp: { bucket: 'status-ip', max: L.statusPerIpHour, windowMs: HOUR },
   } satisfies Record<string, Limit>;
   const app = new Hono();
 
@@ -197,7 +200,20 @@ export function orderRoutes(deps: OrderRouteDeps) {
     },
   );
 
+  // SCRUM-128: counted before the lookup, so a wrong, malformed or revoked token costs the caller too.
+  // One count for the status page and the receipt page; generous enough that a customer never meets it.
+  const statusLimited = async (c: Context) => {
+    const at = now();
+    const ipKey = await ipHash(c);
+    const r = await checkLimit(deps.db, limits.statusIp, ipKey, at);
+    if (!r.ok) return limited(c, r.retryAfterSeconds, limits.statusIp.bucket, ipKey);
+    await recordEvent(deps.db, limits.statusIp.bucket, ipKey, at);
+    return null;
+  };
+
   app.post('/status', async (c) => {
+    const over = await statusLimited(c);
+    if (over) return over;
     const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
     const view = await lookupStatus(deps.db, body?.token, now(), { paymentsOn: !!deps.payments });
     return view ? c.json(view) : c.json(INVALID_LINK, 404);
@@ -205,6 +221,8 @@ export function orderRoutes(deps: OrderRouteDeps) {
 
   // SCRUM-84: a receipt or credit note, for its printable page on the site.
   app.post('/document', async (c) => {
+    const over = await statusLimited(c);
+    if (over) return over;
     const body = (await c.req.json().catch(() => null)) as { token?: unknown; number?: unknown } | null;
     const doc = await lookupDocument(deps.db, body?.token, body?.number, now());
     return doc ? c.json(doc) : c.json(INVALID_LINK, 404);
