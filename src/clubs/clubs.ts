@@ -24,6 +24,7 @@ import { backInPostBy, ISO_DATE_RE, sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAR
 import { REFERENCE_ALPHABET } from '../orders/model.js';
 import { isValidAbn } from '../pricing/terms.js';
 import { logClubChange } from './change-log.js';
+import { isReservedEmail } from '../email/reserved.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 
 import { type BatchStatus, type ClubStatus } from './model.js';
@@ -182,7 +183,6 @@ export const isOverdue = (b: Batch, today: string) =>
 const clean = (v: string | null | undefined) => (v ?? '').trim();
 
 /** Domains reserved for tests (RFC 2606 and 6761): nobody real is ever at these. */
-const RESERVED_DOMAIN = /(^|\.)(example\.(com|org|net)|test|invalid|example|localhost)$/;
 
 /**
  * Outside production a club's billing email must be one of Attila's own (EMAIL_ALLOWLIST) or at a
@@ -197,7 +197,7 @@ export interface EmailGuard {
 export function allowedHere(email: string, guard: EmailGuard): boolean {
   // The same test the outbox applies before sending (plus-addressing of an allowed address counts).
   if (isAllowed(email, guard)) return true;
-  return RESERVED_DOMAIN.test(email.slice(email.lastIndexOf('@') + 1));
+  return isReservedEmail(email);
 }
 
 /** Checks and tidies a club form. Throws ClubError with a message for Attila. */

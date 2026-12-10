@@ -57,11 +57,30 @@ export function hubspotClient(token: string, base = 'https://api.hubapi.com', fe
       }
       if (res.status === 204) return undefined as T;
       if (res.ok) return (await res.json()) as T;
-      await res.body?.cancel().catch(() => undefined);
       // 429 (rate limit: 100 requests per 10 s) and 5xx are worth retrying; other 4xx are not.
-      throw new HubSpotError(res.status, `http:${res.status}`, !(res.status === 429 || res.status >= 500));
+      throw new HubSpotError(res.status, `http:${res.status}${await errorCodes(res)}`, !(res.status === 429 || res.status >= 500));
     },
   };
+}
+
+/**
+ * Why HubSpot refused, as its own codes only: the category (VALIDATION_ERROR) and any error codes in
+ * the message (INVALID_EMAIL), like ":VALIDATION_ERROR:INVALID_EMAIL". Never the message itself, which
+ * can hold the customer's address. Empty if the body says nothing usable.
+ */
+export async function errorCodes(res: Response): Promise<string> {
+  let body: { category?: unknown; message?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return '';
+  }
+  const codes: string[] = [];
+  if (typeof body?.category === 'string' && /^[A-Z_]{2,40}$/.test(body.category)) codes.push(body.category);
+  if (typeof body?.message === 'string') {
+    for (const m of body.message.matchAll(/\\?"error\\?"\s*:\s*\\?"([A-Z_]{2,40})\\?"/g)) if (!codes.includes(m[1]!)) codes.push(m[1]!);
+  }
+  return codes.slice(0, 4).map((c) => `:${c}`).join('');
 }
 
 // ── What we define in HubSpot (AC5) ───────────────────────────────────────────

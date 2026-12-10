@@ -18,6 +18,7 @@ import type { TaxSettings } from '../pricing/terms.js';
 import { mapClub, mapOrder, type ClubForCrm, type CrmAdapter, type OrderForCrm } from './crm.js';
 import { HubSpotError } from './hubspot.js';
 import { CLUB_BALANCE_SQL } from '../clubs/balance.js';
+import { isReservedEmail } from '../email/reserved.js';
 
 const MINUTE = 60 * 1000;
 const LEASE_MS = 5 * 60 * 1000;
@@ -130,6 +131,13 @@ export async function processCrm(deps: CrmDeps, batch = 10): Promise<CrmRun> {
           continue;
         }
         const { company, contact, deals } = mapClub(club, { tax: deps.tax, today: sydneyDate(now) });
+        // HubSpot refuses a contact on a test domain (example.com, .test): staging's stand-in clubs aren't synced.
+        if (isReservedEmail(contact.email)) {
+          await settle(deps.db, job.id, 'suppressed', 'test_address', now);
+          log('crm_skipped', { ...ref, why: 'test_address' });
+          run.skipped++;
+          continue;
+        }
         const ids = await deps.adapter.syncClub(company, contact, deals, {
           companyId: club.crm_company_id ?? undefined,
           contactId: club.crm_contact_id ?? undefined,
@@ -151,6 +159,12 @@ export async function processCrm(deps: CrmDeps, batch = 10): Promise<CrmRun> {
         continue;
       }
       const { contact, deal } = mapOrder(order);
+      if (isReservedEmail(contact.email)) {
+        await settle(deps.db, job.id, 'suppressed', 'test_address', now);
+        log('crm_skipped', { ...ref, why: 'test_address' });
+        run.skipped++;
+        continue;
+      }
       const ids = await deps.adapter.sync(contact, deal, {
         contactId: order.crm_contact_id ?? undefined,
         dealId: order.crm_deal_id ?? undefined,

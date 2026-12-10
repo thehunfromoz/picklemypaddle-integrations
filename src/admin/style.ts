@@ -127,6 +127,9 @@ table.log code { white-space: pre; word-break: normal; overflow-wrap: normal; }
 .table-foot { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: center; }
 .table-foot form.list-options { margin: 0; }
 details.action fieldset { border: 1px solid var(--line); border-radius: .4rem; display: grid; gap: .6rem; padding: .6rem .8rem; margin: 0; }
+details.section { margin: 1.75rem 0 .5rem; }
+details.section > summary { cursor: pointer; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+details.section > summary h2 { display: inline; border: 0; margin: 0; padding: 0; }
 details.action fieldset legend { font-weight: 600; padding: 0 .3rem; }
 /* SCRUM-114: the link-request counters sit behind one line. */
 details.link-requests { margin: 1.5rem 0; }

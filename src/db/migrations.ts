@@ -996,6 +996,18 @@ export const MIGRATIONS: readonly Migration[] = [
           FROM clubs WHERE fulfilment_override IS NOT NULL;
     `,
   },
+  {
+    version: 34,
+    name: 'who replied in the change log',
+    sql: `
+      -- SCRUM-125 UAT (Attila, 10 Dec 2026): an "Agreement accepted" entry names who replied. The entries
+      -- migration 33 backfilled, and any made since, get it from their agreement.
+      UPDATE club_change_log l SET details = l.details || jsonb_build_object('acceptedBy', a.accepted_by)
+        FROM club_agreements a
+       WHERE l.type = 'agreement_accepted' AND a.club_id = l.club_id AND (l.details->>'version')::int = a.version
+         AND a.accepted_by IS NOT NULL AND NOT (l.details ? 'acceptedBy');
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

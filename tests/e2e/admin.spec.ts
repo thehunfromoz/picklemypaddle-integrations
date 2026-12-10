@@ -299,12 +299,21 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await page.goto('/admin/clubs');
   await page.getByRole('link', { name: new RegExp(name) }).click();
   await expect(page.locator('h1 .badge:not(.test)')).toHaveText('Meeting arranged');
+  // SCRUM-125 UAT: the Agreement section is closed, with where things stand on its line.
+  const agreement = page.getByTestId('agreement-section');
+  const openAgreement = () => agreement.locator(':scope > summary').click();
+  await expect(page.getByTestId('agreement-standing')).toHaveText('not sent yet');
+  await expect(page.getByText('Not sent yet.')).toBeHidden();
+  await openAgreement();
   await expect(page.getByText('Not sent yet.')).toBeVisible();
+  await axe(page);
 
   await page.getByRole('button', { name: `Send agreement ${AGREEMENT_VERSIONS.at(-1)!.label}` }).click();
   await expect(page.getByRole('status')).toHaveText('The agreement is queued: its email goes out within a minute.');
   await expect(page.locator('h1 .badge:not(.test)')).toHaveText('Agreement sent');
-  await expect(page.getByText('Waiting for “I agree”')).toBeVisible();
+  await expect(page.getByTestId('agreement-standing')).toContainText('waiting for “I agree”');
+  await openAgreement();
+  await expect(page.getByText('Waiting for “I agree”', { exact: true })).toBeVisible();
 
   await summary(page, 'Record an “I agree” reply').click();
   await page.getByLabel('Who replied').fill('Jo Treasurer');
@@ -312,11 +321,17 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await page.getByRole('button', { name: 'Record acceptance' }).click();
   await expect(page.getByRole('status')).toHaveText('Acceptance recorded: the club is now Active, and its contacts are emailed the club link.');
   await expect(page.locator('h1 .badge:not(.test)')).toHaveText('Active');
-  await expect(page.getByRole('cell', { name: /Jo Treasurer/ })).toBeVisible();
+  await expect(page.getByTestId('agreement-standing')).toContainText('accepted');
+  await openAgreement();
+  await expect(page.getByTestId('agreements').getByRole('cell', { name: /Jo Treasurer/ })).toBeVisible();
   // SCRUM-95: the welcome brought the club its private link; it can be sent again or replaced.
   await expect(page.getByRole('heading', { name: 'Club link' })).toBeVisible();
   await expect(page.getByTestId('change-log')).toContainText('Club link welcome');
-  await expect(page.getByTestId('change-log')).not.toContainText('Jo Treasurer'); // who replied isn't logged
+  // Who replied is in the log (decided 10 Dec 2026); the note isn't.
+  await page.getByTestId('change-log-search').fill('agreement accepted');
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(page.getByTestId('change-log')).toContainText('"acceptedBy":"Jo Treasurer"');
+  await expect(page.getByTestId('change-log')).not.toContainText('Replied by email');
   await page.getByRole('button', { name: 'Replace club link' }).click();
   await expect(page.getByRole('status')).toContainText('every earlier club link has stopped working');
 });
