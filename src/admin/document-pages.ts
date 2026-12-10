@@ -12,9 +12,15 @@ import {
   KIND_TITLE,
   paidLine,
   shownNotes,
+  type DocumentKind,
   type DocumentSummary,
   type DocumentView,
 } from '../documents/documents.js';
+import {
+  DEFAULT_DOC_QUERY, docListHref, docListQueryString, isFiltered, isReversedRange, KIND_PARAM, MAX_DOC_SEARCH,
+  type DocListQuery, type DocSortKey, type DocumentPage, type ListedDocument,
+} from '../documents/document-list.js';
+import { hiddenFromQuery, sortHead, tableBlock } from './table.js';
 import { dollars, html, type Html } from './html.js';
 import { layout, type PageContext } from './pages.js';
 import { disputedInvoiceBlock } from './club-pages.js';
@@ -111,12 +117,56 @@ export function documentsSection(docs: DocumentSummary[]): Html | string {
   return html`<h2>Receipts and credit notes</h2>${rows([...docs].reverse(), false)}`;
 }
 
-export function documentListPage(ctx: PageContext, docs: DocumentSummary[]): string {
+/** The Documents page (SCRUM-124): the shared table pattern, with the kinds, a search and a date range above it. */
+export function documentListPage(ctx: PageContext, found: DocumentPage, query: DocListQuery): string {
+  const head = (key: DocSortKey, label: string, className?: string) => {
+    const active = query.sort === key;
+    const next = active ? (query.dir === 'asc' ? 'desc' : 'asc') : key === 'issued' ? 'desc' : 'asc';
+    return sortHead({ label, active, dir: query.dir, className, href: docListHref(query, { sort: key, dir: next, page: 1 }) });
+  };
+  const row = (d: ListedDocument) => html`<tr data-testid="document-row">
+  <td><a href="/admin/documents/${d.number}">${d.number}</a></td>
+  <td>${KIND_TITLE[d.kind]}</td>
+  <td>${documentDate(d.issuedOn)}</td>
+  <td>${d.reference ? html`<a href="${referenceHref(d.reference)}">${d.reference}</a>` : '—'}</td>
+  <td>${d.erased ? html`<span class="small">Erased</span>` : (d.buyer ?? '—')}</td>
+  <td class="num">${d.kind === 'credit_note' ? '−' : ''}${dollars(d.totalCents)}</td>
+  <td class="num">${dollars(d.gstCents)}</td>
+  <td>${d.refersTo ? html`<a href="/admin/documents/${d.refersTo}">${d.refersTo}</a>` : ''}</td>
+</tr>`;
+  const table = html`<table class="list" data-testid="documents-table">
+<thead><tr>${head('number', 'Number')}${head('kind', 'Type')}${head('issued', 'Date of issue')}${head('reference', 'For')}<th scope="col">Buyer</th>${head('total', 'Total', 'num')}${head('gst', 'GST', 'num')}<th scope="col">Refers to</th></tr></thead>
+<tbody>${found.rows.map(row)}</tbody></table>`;
+  const box = (kind: DocumentKind, label: string) =>
+    html`<label><input type="checkbox" name="${KIND_PARAM[kind]}" value="1" data-testid="kind-${KIND_PARAM[kind]}"${query.kinds.includes(kind) ? ' checked' : ''}> ${label}</label>`;
+  const reversed = isReversedRange(query);
   return layout(
     ctx,
     'Documents',
     html`<h1>Receipts, invoices and credit notes</h1>
 <p class="small">Every document issued, newest first. Numbers are never skipped or reused, and a document is never edited after issue: a refund or correction is a credit note.</p>
-${docs.length ? rows(docs, true) : html`<p class="empty">No documents yet: the first receipt is issued when an order is paid.</p>`}`,
+<form class="list-options" method="get" action="/admin/documents">
+  <input type="hidden" name="f" value="1">
+  ${query.sort !== DEFAULT_DOC_QUERY.sort || query.dir !== DEFAULT_DOC_QUERY.dir ? html`<input type="hidden" name="sort" value="${query.sort}"><input type="hidden" name="dir" value="${query.dir}">` : ''}
+  ${query.size !== DEFAULT_DOC_QUERY.size ? html`<input type="hidden" name="size" value="${String(query.size)}">` : ''}
+  <fieldset><legend>Show</legend>${box('receipt', 'Receipts')}${box('invoice', 'Invoices')}${box('credit_note', 'Credit notes')}</fieldset>
+  <label>Search <input type="search" name="q" value="${query.search}" maxlength="${MAX_DOC_SEARCH}" placeholder="Number, order or batch, buyer" data-testid="document-search"></label>
+  <label>Issued from <input type="date" name="from" value="${query.from ?? ''}" data-testid="document-from"></label>
+  <label>to <input type="date" name="to" value="${query.to ?? ''}" data-testid="document-to"></label>
+  <button type="submit">Apply</button>
+</form>
+${reversed ? html`<p class="flash warn" role="status" data-testid="range-reversed">The “from” date is after the “to” date, so nothing can match. Swap them.</p>` : ''}
+${
+  found.total === 0
+    ? isFiltered(query)
+      ? html`<p class="empty" data-testid="no-match">No documents match.</p>`
+      : html`<p class="empty">No documents yet: the first receipt is issued when an order is paid.</p>`
+    : tableBlock({
+        label: 'Documents', id: 'documents', table, shown: found, total: found.total,
+        pageHref: (n) => docListHref(query, { page: n }),
+        // Changing Rows keeps the kinds, search, dates and sort, and starts again at page 1.
+        rows: { action: '/admin/documents', name: 'size', value: query.size, hidden: hiddenFromQuery(docListQueryString({ ...query, page: 1, size: DEFAULT_DOC_QUERY.size }), ['size']) },
+      })
+}`,
   );
 }

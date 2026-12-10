@@ -191,6 +191,27 @@ describe('AC5: paging', () => {
     expect(await page(a, '?status=all&size=25')).toContain('<option value="25" selected>');
   });
 
+  it('uses the shared table pattern: a scroll box, Rows at the foot with the same choices as every admin table, and changing Rows keeps the rest (SCRUM-124)', async () => {
+    const a = await setup();
+    await placeOrder('Sam Payer', 'sam@test.picklemypaddle.com');
+    const html = await page(a, '?status=all&f=1&ind=1&q=sam&sort=name&dir=asc&size=25');
+    expect(html).toContain('<div class="scroll" role="region" aria-label="Orders" tabindex="0" data-testid="orders-scroll">');
+    expect(html).toMatch(/<select name="size" aria-label="Orders: rows per page" data-testid="page-size"><option value="3">3<\/option><option value="10">10<\/option><option value="25" selected>25<\/option><option value="50">50<\/option><option value="100">100<\/option><\/select>/);
+    // The Rows form (at the foot) carries the status, who-boxes, search and sort, but not the page or size it is changing.
+    const foot = html.slice(html.indexOf('<div class="table-foot">'));
+    for (const field of ['status=all', 'f=1', 'ind=1', 'q=sam', 'sort=name', 'dir=asc']) {
+      const [k, v] = field.split('=');
+      expect(foot, field).toContain(`<input type="hidden" name="${k}" value="${v}">`);
+    }
+    expect(foot).not.toContain('name="page"');
+    expect(foot).not.toContain('<input type="hidden" name="size"');
+    // The top form carries the chosen size so Apply doesn't lose it, and no longer has a Rows choice.
+    const top = html.slice(html.indexOf('<form class="list-options"'), html.indexOf('</form>'));
+    expect(top).toContain('<input type="hidden" name="size" value="25">');
+    expect(top).not.toContain('<select');
+    expect(await page(a, '?status=all&size=3')).toContain('<option value="3" selected>');
+  });
+
   it('counts every order in the warnings, not only the page shown', async () => {
     const a = await setup();
     t.clock.now = new Date('2026-10-26T01:00:00Z'); // Monday, Sydney

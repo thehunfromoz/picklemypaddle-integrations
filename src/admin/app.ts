@@ -44,7 +44,8 @@ import { queueReviewReminder } from '../orders/review-reminder.js';
 import { TransitionError, transitionOrder, type TransitionRequest } from '../orders/transitions.js';
 import { codePage, codesPage } from './codes-pages.js';
 import { reinstateLatePayment } from '../payments/payments.js';
-import { DEFAULT_SELLER, documentByNumber, documentsOf, listDocuments, type Seller } from '../documents/documents.js';
+import { DEFAULT_SELLER, documentByNumber, documentsOf, type Seller } from '../documents/documents.js';
+import { parseDocListQuery, searchDocuments } from '../documents/document-list.js';
 import { DOCUMENT_NUMBER_RE } from '../orders/status.js';
 import { documentListPage, documentPage, documentsSection } from './document-pages.js';
 import { html } from './html.js';
@@ -347,7 +348,10 @@ export function createAdminApp(deps: AdminDeps) {
   });
 
   // ── Documents (SCRUM-84) ──────────────────────────────────────────────────
-  app.get('/admin/documents', async (c) => c.html(documentListPage(ctx(c), await listDocuments(deps.db))));
+  app.get('/admin/documents', async (c) => {
+    const query = parseDocListQuery((name) => c.req.query(name));
+    return c.html(documentListPage(ctx(c), await searchDocuments(deps.db, query), query));
+  });
   app.get('/admin/documents/:number', async (c) => {
     const number = c.req.param('number');
     const doc = DOCUMENT_NUMBER_RE.test(number) ? await documentByNumber(deps.db, number) : null;

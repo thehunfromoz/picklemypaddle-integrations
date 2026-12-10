@@ -597,13 +597,14 @@ export async function documentsOf(q: Queryable, orderId: string): Promise<Docume
   return listDocuments(q, { orderId });
 }
 
+/** An order's documents, newest first (the Documents page has its own paged search, document-list.ts). */
 export async function listDocuments(q: Queryable, filter: { orderId?: string; limit?: number } = {}): Promise<DocumentSummary[]> {
   const { rows } = await q.query<{ id: string; number: string; kind: DocumentKind; issued_on: string; total_cents: number; gst_cents: number; reference: string | null; refers_to: string | null }>(
     `SELECT d.id, d.number, d.kind, d.issued_on::text AS issued_on, d.total_cents, d.gst_cents, COALESCE(o.reference, b.reference) AS reference, r.number AS refers_to
        FROM documents d LEFT JOIN orders o ON o.id = d.order_id LEFT JOIN batches b ON b.id = d.batch_id LEFT JOIN documents r ON r.id = d.refers_to
       WHERE ($1::uuid IS NULL OR d.order_id = $1::uuid)
       ORDER BY d.issued_at DESC, d.id DESC LIMIT $2`,
-    [filter.orderId ?? null, filter.limit ?? 500],
+    [filter.orderId ?? null, filter.limit ?? null],
   );
   return rows.map((r) => ({
     id: String(r.id), number: r.number, kind: r.kind, issuedOn: r.issued_on, totalCents: Number(r.total_cents), gstCents: Number(r.gst_cents),
