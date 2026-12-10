@@ -10,7 +10,7 @@ import { BULK_AGREEMENT_STATUSES, MAX_ACCEPTED_BY, MAX_ACCEPTED_NOTE, type Agree
 import { MOVES } from '../clubs/leads.js';
 import { FULFILMENT_LABELS } from '../clubs/service-area.js';
 import { meetingText, STATUS_LABELS } from '../clubs/model.js';
-import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, refundQuestionCents, type ClubPayment, type ClubRefund } from '../clubs/payments.js';
+import { CLUB_PROBLEMS, MAX_PAYMENT_REFERENCE, METHOD_LABELS, refundQuestionCents, undecidedRefundIds, type ClubPayment, type ClubRefund } from '../clubs/payments.js';
 import { PROBLEM_TEXT } from '../payments/payments.js';
 import { documentDate } from '../documents/documents.js';
 import { sydneyDate, TURNAROUND_BUSINESS_DAYS, TURNAROUND_MAX, TURNAROUND_MIN } from '../orders/dates.js';
@@ -467,8 +467,9 @@ export interface BatchPayments {
   writeOffs: WriteOff[];
   /** What the invoice can still be written off by in all (before GST once registered). */
   capacityCents: number;
-  /** SCRUM-116 UAT: "Write off the refunded A$x" was chosen: the write-off form opens with these amounts by line. */
+  /** SCRUM-116 UAT: "Write off the refunded A$x" was chosen: the write-off form opens with these amounts by line, for these refunds. */
   suggestion?: Map<number, number>;
+  suggestionRefundIds?: string[];
   flagged: { paymentIntentId: string | null; amountCents: number; problem: string | null; refundedCents: number; livemode: boolean }[];
 }
 
@@ -479,11 +480,12 @@ export interface BatchPayments {
 function refundQuestion(ctx: PageContext, b: Batch, p: BatchPayments): Html | string {
   const cents = refundQuestionCents(b.invoice?.balanceCents ?? 0, p.refunds);
   if (!cents) return '';
+  const ids = undecidedRefundIds(p.refunds).join(',');
   return html`<div class="flash warn" role="note" data-testid="refund-question">
 <p><strong>${dollars(cents)} is owing because money was paid back to the club.</strong> A refund on its own doesn’t change what the club owes. Was it a concession, or does the club owe it again?</p>
 <div class="actions">
-<form method="get" action="/admin/batches/${b.reference}#write-off" class="inline"><input type="hidden" name="writeOff" value="refund"><button type="submit" data-testid="write-off-refund">Write off the refunded ${dollars(cents)}</button></form>
-<form method="post" action="/admin/batches/${b.reference}/refunds/owed-again" class="inline">${csrfField(ctx)}<button type="submit" class="secondary" data-testid="owed-again">The club owes this again</button></form>
+<form method="get" action="/admin/batches/${b.reference}#write-off" class="inline"><input type="hidden" name="writeOff" value="refund"><input type="hidden" name="refunds" value="${ids}"><button type="submit" data-testid="write-off-refund">Write off the refunded ${dollars(cents)}</button></form>
+<form method="post" action="/admin/batches/${b.reference}/refunds/owed-again" class="inline">${csrfField(ctx)}<input type="hidden" name="refunds" value="${ids}"><button type="submit" class="secondary" data-testid="owed-again">The club owes this again</button></form>
 </div>
 <p class="small">Writing it off issues an adjustment note to the club (you give the reason, which only you see) and brings the balance to zero. “Owes this again” leaves it owing and stops this question.</p>
 </div>`;
@@ -589,6 +591,7 @@ ${
     ? html`<details class="action"${p.suggestion?.size ? html` open` : ''}><summary>Write off part of the invoice</summary>
 <form method="post" action="/admin/batches/${b.reference}/write-off">
   ${csrfField(ctx)}
+  ${p.suggestion?.size && p.suggestionRefundIds?.length ? html`<input type="hidden" name="forRefunds" value="${p.suggestionRefundIds.join(',')}"><p class="small">This write-off is for the refunded amount: once issued, the batch page stops asking about it.</p>` : ''}
   <table class="list"><thead><tr><th scope="col">Line</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Left</th><th scope="col">Write off (A$)</th></tr></thead><tbody>${open.map(
     (l) => html`<tr><td>${l.description}</td><td class="num">${dollars(l.amountCents)}</td><td class="num">${dollars(Math.min(l.remainingCents, capacity))}</td><td><input name="line${l.index}" inputmode="decimal" pattern="\\d{1,5}(\\.\\d{1,2})?" aria-label="Write off from: ${l.description}" value="${p.suggestion?.get(l.index) ? (p.suggestion.get(l.index)! / 100).toFixed(2) : ''}" data-testid="write-off-line"></td></tr>`,
   )}</tbody></table>

@@ -176,26 +176,64 @@ describe('AC4: written off in full with nothing paid reads "Settled"', () => {
 });
 
 describe('AC5: money owing only because of a refund', () => {
+  const refundIds = async (invoiceId: string) => (await refundsOfInvoice(t.db, invoiceId)).filter((r) => !r.decision).map((r) => r.id).join(',');
+
   it('asks; "Write off the refunded A$30" pre-fills the form, and writing it off brings the balance to zero', async () => {
     const { batch, invoiceId } = await invoiced({ paddles: 2 });
     await pay(batch.reference, 10800);
     const admin = await makeAdmin(t);
     expect(await (await admin.get(`/admin/batches/${batch.reference}`)).text()).not.toContain('data-testid="refund-question"');
     await payBack(batch.reference, 3000);
+    const ids = await refundIds(invoiceId);
     let page = await (await admin.get(`/admin/batches/${batch.reference}`)).text();
     expect(page).toContain('data-testid="refund-question"');
     expect(page).toContain('A$30 is owing because money was paid back to the club.');
     expect(page).toContain('Write off the refunded A$30');
+    expect(page).toContain(`name="refunds" value="${ids}"`);
     expect(page).not.toMatch(/<details class="action" open><summary>Write off part/);
 
-    page = await (await admin.get(`/admin/batches/${batch.reference}?writeOff=refund`)).text();
+    page = await (await admin.get(`/admin/batches/${batch.reference}?writeOff=refund&refunds=${ids}`)).text();
     expect(page).toMatch(/<details class="action" open><summary>Write off part of the invoice/);
     expect(page).toContain('value="30.00" data-testid="write-off-line"');
+    expect(page).toContain(`name="forRefunds" value="${ids}"`);
 
-    const r = await admin.post(`/admin/batches/${batch.reference}/write-off`, { line0: '30.00', reason: 'Goodwill for the wait' });
+    const r = await admin.post(`/admin/batches/${batch.reference}/write-off`, { line0: '30.00', reason: 'Goodwill for the wait', forRefunds: ids });
     expect(r.headers.get('location')).toContain('done=written_off');
     expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 0 });
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((x) => x.decision)).toEqual(['written_off']);
     expect(await (await admin.get(`/admin/batches/${batch.reference}`)).text()).not.toContain('data-testid="refund-question"');
+  });
+
+  it('review of #57: a write-off for the refund that leaves money owing still stops the question (no second write-off offered)', async () => {
+    const { batch, invoiceId } = await invoiced({ paddles: 2 });
+    await pay(batch.reference, 10800);
+    await payBack(batch.reference, 3000);
+    const admin = await makeAdmin(t);
+    // Attila changes the pre-filled A$30 to A$10: A$20 stays owing, as an ordinary balance.
+    await admin.post(`/admin/batches/${batch.reference}/write-off`, { line0: '10', reason: 'Part goodwill', forRefunds: await refundIds(invoiceId) });
+    expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 2000 });
+    const page = await (await admin.get(`/admin/batches/${batch.reference}`)).text();
+    expect(page).not.toContain('data-testid="refund-question"');
+    expect(page).toContain('Owing after a refund: <strong>A$20</strong>');
+  });
+
+  it('review of #57: an old page’s answer never covers a refund that came in after it was loaded', async () => {
+    const { batch, invoiceId } = await invoiced({ paddles: 2 });
+    await pay(batch.reference, 10800);
+    await payBack(batch.reference, 3000);
+    const shown = await refundIds(invoiceId);
+    await payBack(batch.reference, 1000); // e.g. a card refund from Stripe, while the page was open
+    const admin = await makeAdmin(t);
+    const r = await admin.post(`/admin/batches/${batch.reference}/refunds/owed-again`, { refunds: shown });
+    expect(r.status).toBe(400);
+    expect(await r.text()).toContain('have changed since the page was loaded');
+    const w = await admin.post(`/admin/batches/${batch.reference}/write-off`, { line0: '30', reason: 'Goodwill', forRefunds: shown });
+    expect(w.status).toBe(400);
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((x) => x.decision)).toEqual([null, null]);
+    expect(await invoiceBalance(t.db, invoiceId)).toMatchObject({ balanceCents: 4000 }); // the write-off was refused as a whole
+    // Nor does an old "write off the refund" link fill the form in.
+    expect(await (await admin.get(`/admin/batches/${batch.reference}?writeOff=refund&refunds=${shown}`)).text()).not.toContain('name="forRefunds"');
+    expect(await (await admin.get(`/admin/batches/${batch.reference}`)).text()).toContain('A$40 is owing because money was paid back to the club.');
   });
 
   it('"The club owes this again" stores the answer and stops asking; a later refund asks again', async () => {
@@ -203,14 +241,14 @@ describe('AC5: money owing only because of a refund', () => {
     await pay(batch.reference, 10800);
     await payBack(batch.reference, 3000);
     const admin = await makeAdmin(t);
-    const r = await admin.post(`/admin/batches/${batch.reference}/refunds/owed-again`, {});
+    const r = await admin.post(`/admin/batches/${batch.reference}/refunds/owed-again`, { refunds: await refundIds(invoiceId) });
     expect(r.headers.get('location')).toContain('done=owed_again');
-    expect((await refundsOfInvoice(t.db, invoiceId)).map((x) => x.owedAgain)).toEqual([true]);
+    expect((await refundsOfInvoice(t.db, invoiceId)).map((x) => x.decision)).toEqual(['owed_again']);
     const page = await (await admin.get(`/admin/batches/${batch.reference}`)).text();
     expect(page).not.toContain('data-testid="refund-question"');
     expect(page).toContain('Owing after a refund: <strong>A$30</strong>');
     // Asked twice: nothing left to decide.
-    const again = await admin.post(`/admin/batches/${batch.reference}/refunds/owed-again`, {});
+    const again = await admin.post(`/admin/batches/${batch.reference}/refunds/owed-again`, { refunds: '1' });
     expect(again.status).toBe(400);
     expect(await again.text()).toContain('nothing to decide');
     // The answer is stored per refund, so a later one asks again, for its own amount.
@@ -224,9 +262,9 @@ describe('AC5: money owing only because of a refund', () => {
     await writeOff(batch.reference, 500);
     await payBack(batch.reference, 500);
     expect(refundQuestionCents(0, await refundsOfInvoice(t.db, invoiceId))).toBe(0);
-    await expect(markRefundsOwedAgain(t.db, { batchReference: batch.reference, by: 'a', now: t.clock.now })).rejects.toMatchObject({ code: 'nothing_to_decide' });
-    expect(refundQuestionCents(5000, [{ amountCents: 2000, owedAgain: false }, { amountCents: 9000, owedAgain: true }])).toBe(2000);
-    expect(refundQuestionCents(1500, [{ amountCents: 2000, owedAgain: false }])).toBe(1500);
+    await expect(markRefundsOwedAgain(t.db, { batchReference: batch.reference, refundIds: [], by: 'a', now: t.clock.now })).rejects.toMatchObject({ code: 'nothing_to_decide' });
+    expect(refundQuestionCents(5000, [{ amountCents: 2000, decision: null }, { amountCents: 9000, decision: 'owed_again' }])).toBe(2000);
+    expect(refundQuestionCents(1500, [{ amountCents: 2000, decision: null }])).toBe(1500);
   });
 
   it('once GST-registered, the suggestion is before GST, like the form', async () => {

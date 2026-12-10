@@ -524,9 +524,11 @@ members' details, so only the club's name and billing details are held here.
   - An invoice written off in full with nothing paid reads **Settled**, not Paid: admin, the Orders
     page and the club's page. The status is still `paid` and HubSpot still Closed won.
   - Money owing only because of a refund: the batch page asks. **Write off the refunded A$x** opens
-    the write-off form filled in (before GST once registered); **The club owes this again** is kept
-    per refund (`club_refund_owed_again`, migration 32), so the page stops asking until another
-    refund. The "Club refund recorded" alert says the same.
+    the write-off form filled in (before GST once registered); **The club owes this again** leaves it
+    owing. Either answer is kept per refund (`club_refund_decisions`, migration 32; a write-off made
+    from the question records its note), so the page stops asking until another refund. The forms
+    carry the refunds they were shown: if another came in meanwhile, nothing is recorded and the page
+    asks again. The "Club refund recorded" alert says the same.
 - **Overdue:** an invoiced batch past its due date with something owing is flagged in the admin
   (batch list and page). Nothing chases the club automatically.
 - The HubSpot company and deal come next. Clubs never get discount codes.

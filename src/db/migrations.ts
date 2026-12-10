@@ -937,15 +937,18 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 32,
-    name: 'club refunds owed again',
+    name: 'club refund decisions',
     sql: `
-      -- SCRUM-116 UAT (10 Dec 2026): a refund that left money owing, which Attila says the club owes
-      -- again (it wasn't a concession), so the batch page stops asking. A concession is a write-off
-      -- instead. One row per refund; refunds themselves stay frozen.
-      CREATE TABLE club_refund_owed_again (
+      -- SCRUM-116 UAT (10 Dec 2026): a refund that left money owing, and what Attila decided about it:
+      -- written off (a concession: the write-off's note is note_id) or owed again by the club. The batch
+      -- page asks only about refunds with no decision. One row per refund; refunds themselves stay frozen.
+      CREATE TABLE club_refund_decisions (
         refund_id   bigint PRIMARY KEY REFERENCES club_refunds (id),
+        decision    text NOT NULL CHECK (decision IN ('written_off', 'owed_again')),
+        note_id     bigint REFERENCES documents (id),
         decided_at  timestamptz NOT NULL,
-        decided_by  text NOT NULL
+        decided_by  text NOT NULL,
+        CHECK ((decision = 'written_off') = (note_id IS NOT NULL))
       );
     `,
   },

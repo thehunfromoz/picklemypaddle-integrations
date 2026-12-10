@@ -22,7 +22,7 @@ import { enqueueBatchEmail } from '../email/outbox.js';
 import { enqueueClubCrmSync } from '../crm/sync.js';
 import { GST_PERCENT } from '../pricing/terms.js';
 import { ClubError } from './clubs.js';
-import { invoiceBalance, settleInvoice } from './payments.js';
+import { decideRefunds, invoiceBalance, settleInvoice } from './payments.js';
 
 export const MAX_WRITE_OFF_REASON = 500;
 
@@ -162,7 +162,11 @@ export async function disputedClubIds(q: Queryable): Promise<Set<string>> {
  */
 export async function writeOffInvoiceLines(
   db: Db,
-  args: { batchReference: string; amounts: Map<number, number>; reason: string; by: string; now: Date; seller: Seller },
+  args: {
+    batchReference: string; amounts: Map<number, number>; reason: string; by: string; now: Date; seller: Seller;
+    /** SCRUM-116 UAT: "Write off the refunded A$x": the refunds this write-off settles, as the page showed them. */
+    forRefundIds?: string[];
+  },
 ): Promise<{ noteId: string; noteNumber: string; balanceCents: number }> {
   const reason = args.reason.replace(/\r\n?/g, '\n').trim();
   if (!reason) throw new ClubError('reason_needed', 'Give the reason for the write-off (it is kept for you only; the club never sees it).');
@@ -232,6 +236,10 @@ export async function writeOffInvoiceLines(
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [b.invoice_id, noteId, index, line.description, line.amountCents, cents, reason, args.now, args.by],
         );
+      }
+      // The refunds it was for are decided, so the batch page stops asking (even if money is still owing).
+      if (args.forRefundIds?.length) {
+        await decideRefunds(q, { documentId: b.invoice_id, refundIds: args.forRefundIds, decision: 'written_off', noteId, by: args.by, now: args.now });
       }
       await settleInvoice(q, b.invoice_id, b.batch_id, args.now);
       await enqueueClubCrmSync(q, b.club_id, args.now); // HubSpot's deal is for what the club is charged now
