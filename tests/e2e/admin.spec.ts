@@ -399,6 +399,52 @@ test('the club link counters open from one line and close with the Close button'
 });
 
 // SCRUM-96: a club's pickup request, answered from the Pickups page on a desktop and a phone.
+// SCRUM-124: the Documents page: the shared table pattern, a search, sorting, Rows and a second page.
+test('the Documents table: sort, search, kinds, dates, Rows and a second page', async ({ page }) => {
+  await page.goto('/admin/documents');
+  await expect(page.getByRole('heading', { name: 'Receipts, invoices and credit notes' })).toBeVisible();
+  await expect(page.getByTestId('documents-scroll')).toBeVisible();
+  await expect(page.getByText(/Page 1 of [2-9] ·/)).toBeVisible();
+  await expect(page.getByTestId('document-row')).toHaveCount(25);
+  await axe(page);
+
+  // Second page, by its link, then Rows (which starts again at page 1).
+  await page.getByRole('link', { name: 'Next' }).click();
+  await expect(page.getByText(/Page 2 of [2-9] ·/)).toBeVisible();
+  await page.getByTestId('documents-rows').selectOption('100');
+  await page.getByTestId('documents-rows').locator('xpath=ancestor::form').getByRole('button', { name: 'Show' }).click();
+  await expect(page.getByText(/Page 1 of 1 ·/)).toBeVisible();
+  await expect(page.getByTestId('documents-rows')).toHaveValue('100');
+
+  // Sort by Number: a second click reverses it.
+  await page.getByRole('link', { name: 'Number' }).click();
+  await expect(page.locator('th[aria-sort="ascending"]')).toContainText('Number');
+  const first = (await page.getByTestId('document-row').first().locator('a').first().textContent())!.trim();
+  await page.getByRole('link', { name: /^Number/ }).click();
+  await expect(page.locator('th[aria-sort="descending"]')).toContainText('Number');
+  expect((await page.getByTestId('document-row').first().locator('a').first().textContent())!.trim()).not.toBe(first);
+
+  // Search by buyer, case ignored; unticking Invoices leaves nothing; a date after them all leaves nothing.
+  await page.getByTestId('document-search').fill('e2e buyer 7');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('document-row')).toHaveCount(1);
+  await expect(page.getByTestId('document-row')).toContainText('PMP-INV-8007');
+  await page.getByTestId('kind-invoice').uncheck();
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('no-match')).toBeVisible();
+  await page.getByTestId('kind-invoice').check();
+  await page.getByTestId('document-search').fill('');
+  await page.getByTestId('document-from').fill('2099-01-01');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('no-match')).toBeVisible();
+  await axe(page);
+
+  // The page itself never scrolls sideways: the table's box does.
+  await page.goto('/admin/documents?size=100');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
 test('accepts a pickup request from the Pickups page', async ({ page }, testInfo) => {
   const reference = testInfo.project.name === 'phone' ? 'PMPR-PHANE' : 'PMPR-DESKT';
   await page.goto('/admin');

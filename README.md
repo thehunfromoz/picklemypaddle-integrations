@@ -696,12 +696,33 @@ members' details, so only the club's name and billing details are held here.
   under Completed.
 - Columns: Type, Reference, Customer or club, Paddles, Status, Created, Last action (the last status
   change), Flags. Newest first by default; every column heading sorts, and again reverses.
-- 10 rows a page by default (25, 50 or 100), with page links. The warning lines count every order under
+- 10 rows a page by default (3, 10, 25, 50 or 100: the same choice as every admin table, SCRUM-124),
+  with page links. The warning lines count every order under
   the status filter, whatever the page, search or tick boxes, so a search never hides an alert.
 - The search matches part of a reference, a customer's name or a club's name, ignoring case.
 - Everything is in the URL (no script needed). A bad sort, size, page or tick-box value falls back to
   the default; an unknown status is still a 404. The rows are built and sorted in
   `src/admin/order-list.ts`.
+
+## One table pattern, and the Documents page (SCRUM-124, decided 10 Dec 2026)
+
+- **The pattern** (`src/admin/table.ts`): the table sits in a labelled, focusable box that scrolls both
+  ways; the pager (page links, "Page x of y · n rows") and a **Rows** choice (3, 10, 25, 50 or 100)
+  sit underneath; sortable headings are links; filters and a search, where a page has them, are a form
+  above. Everything is in the URL and works without script. The Orders page, the club page's tables
+  and the Documents page all use it; each page picks its own default size (Orders 10, Documents 25).
+- **Documents** (`/admin/documents`): Number, Type, Date of issue, For (the order or club batch),
+  Buyer, Total, GST and Refers to (for a credit note, the invoice it credits, linked). Newest first;
+  every column except Buyer and Refers to sorts, and Number sorts by its digits within PMP-INV
+  (receipts and invoices share it) and PMP-CN, so 9999 comes before 10000. Tick boxes for Receipts,
+  Invoices and Credit notes, an issue-date range (both days included; a "from" after the "to" says so),
+  and a search of a number, an order or batch reference or the buyer's name (a plain substring match:
+  `%` and `_` mean themselves; a customer who was **erased** is never found by name and shows as
+  "Erased", though the document is unchanged).
+- **No cap:** the list is counted and paged in the database (`src/documents/document-list.ts`), so
+  every document is reachable however many there are (the old list stopped at 500 with no warning).
+  Smoke-test orders' documents are never listed (there is no flag on a document: `orders.is_smoke`;
+  a smoke order never reaches Paid and is deleted after 24 hours).
 
 ## "Email me my club link": the request log (SCRUM-114, decided 8 Dec 2026)
 

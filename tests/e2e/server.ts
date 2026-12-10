@@ -61,6 +61,13 @@ for (const [project, reference] of [['desktop', 'PMPR-DESKT'], ['phone', 'PMPR-P
     [reference, club.id, soon],
   );
 }
+// SCRUM-124: enough documents (as issued: a frozen snapshot) for the Documents page to need a second page.
+await t.db.query(
+  `INSERT INTO documents (number, kind, issued_on, issued_at, total_cents, gst_cents, snapshot, snapshot_sha256)
+   SELECT 'PMP-INV-' || (8000 + g), 'invoice', (timestamptz '2026-03-01' + g * interval '12 hours')::date, timestamptz '2026-03-01' + g * interval '12 hours',
+          6000, 545, json_build_object('number', 'PMP-INV-' || (8000 + g), 'buyer', json_build_object('name', 'E2E Buyer ' || g))::text, 'e2e-' || g
+     FROM generate_series(1, 30) g`,
+);
 // SCRUM-93: one lead per browser project (desktop, phone) for the pipeline walk-through.
 for (const project of ['desktop', 'phone']) {
   await createLead(

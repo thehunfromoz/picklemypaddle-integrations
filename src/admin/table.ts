@@ -31,8 +31,8 @@ export function pageNumbers(shown: Shown): number[] {
 }
 
 /** A sortable column heading: a link that sorts by it, or reverses the sort when it is the current one. */
-export function sortHead(o: { label: string; active: boolean; dir: 'asc' | 'desc'; href: string }): Html {
-  return html`<th scope="col"${o.active ? html` aria-sort="${o.dir === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${o.href}">${o.label}${
+export function sortHead(o: { label: string; active: boolean; dir: 'asc' | 'desc'; href: string; className?: string }): Html {
+  return html`<th scope="col"${o.className ? html` class="${o.className}"` : ''}${o.active ? html` aria-sort="${o.dir === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${o.href}">${o.label}${
     o.active ? (o.dir === 'asc' ? ' ▲' : ' ▼') : ''
   }</a></th>`;
 }
