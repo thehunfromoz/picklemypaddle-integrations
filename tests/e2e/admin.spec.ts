@@ -470,10 +470,11 @@ test('a changed billing email offers to replace the club link, and Replace is da
   await page.getByLabel('Billing email (invoices go here)').fill(`pat-${testInfo.project.name}@example.com`);
   await page.getByTestId('club-details').getByRole('button', { name: 'Save' }).click();
   // SCRUM-130 UAT: the page lands on the prompt, right under Save, on screen without scrolling.
-  await expect(page).toHaveURL(/replace=1#replace-prompt$/);
   const prompt = page.getByTestId('replace-prompt');
   await expect(prompt).toContainText('A contact’s email changed');
   await expect(prompt).toBeInViewport({ ratio: 1 });
+  // SCRUM-130 UAT (11 Dec): once shown, the action's result leaves the address, so a refresh is a plain visit.
+  await expect(page).toHaveURL(/\/admin\/clubs\/[0-9a-f-]+#replace-prompt$/);
   const save = await page.getByTestId('details-save').boundingBox();
   const box = await prompt.boundingBox();
   expect(box!.y).toBeGreaterThan(save!.y);
@@ -485,6 +486,15 @@ test('a changed billing email offers to replace the club link, and Replace is da
   await expect(page.getByTestId('replace-prompt')).toHaveCount(0);
   await expect(page.getByTestId('link-dates')).not.toContainText('Last replaced: never');
   await axe(page);
+  // After Replace the section is open; a refresh closes it and shows no message again.
+  await expect(page.getByTestId('edit-section')).toHaveJSProperty('open', true);
+  await page.reload();
+  await expect(page.getByTestId('edit-section')).toHaveJSProperty('open', false);
+  await expect(page.getByRole('status').filter({ hasText: 'Replaced:' })).toHaveCount(0);
+  // Agreement paging keeps its address (and so stays open on a refresh).
+  await page.goto(page.url().replace(/#.*$/, '') + '?ap=1#agreement');
+  await expect(page).toHaveURL(/\?ap=1#agreement$/);
+  await expect(page.getByTestId('edit-section')).toHaveJSProperty('open', true);
 });
 
 test('accepts a pickup request from the Pickups page', async ({ page }, testInfo) => {
