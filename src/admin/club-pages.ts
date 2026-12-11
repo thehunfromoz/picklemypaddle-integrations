@@ -257,7 +257,7 @@ export interface ClubPageQuery {
 /** SCRUM-130 UAT: the "done" results of the actions inside "Edit the club's details". */
 export const EDIT_SECTION_DONE = [
   'club_saved', 'club_saved_venue', 'club_saved_override', 'link_sent', 'link_replaced', 'agreement_sent',
-  'agreement_accepted', 'agreement_accepted_active', 'club_inactive', 'club_active', 'stage_moved',
+  'agreement_accepted', 'agreement_accepted_active', 'club_inactive', 'club_active', 'club_reopened',
 ] as const;
 
 export function parseClubPageQuery(get: (name: string) => string | undefined): ClubPageQuery {
@@ -355,7 +355,7 @@ function detailsForm(ctx: PageContext, club: Club, form: DetailsForm | undefined
   const billingNeeded = isCustomer(club);
   const eff = effectiveFulfilment(club);
   const req = billingNeeded ? html` required` : '';
-  return html`<form method="post" action="/admin/clubs/${club.id}" data-testid="club-details">
+  return html`<form method="post" action="/admin/clubs/${club.id}" class="details" data-testid="club-details">
   ${csrfField(ctx)}
   <label>Club name<input name="name" required maxlength="120" value="${v.name ?? ''}"></label>
   <fieldset><legend>Billing${billingNeeded ? '' : ' (needed before the club becomes Active; leave all three empty until then)'}</legend>

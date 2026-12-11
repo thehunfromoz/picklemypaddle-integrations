@@ -90,6 +90,8 @@ describe('F1: the editing actions are together, in order', () => {
     expect(inside).toContain('isn’t Active, so its link shows');
     expect(inside).toContain('>Reactivate</button>');
     expect(inside).toContain('>Reopen as a lead</button>');
+    const outside = (await page(c.id)).replace(inside, '');
+    for (const s of ['>Reactivate</button>', '>Reopen as a lead</button>', 'Club link</h3>']) expect(outside, s).not.toContain(s);
   });
 });
 
@@ -142,13 +144,33 @@ describe('F4: open after its actions and their errors, closed otherwise', () => 
     expect(isOpen(await page(c.id))).toBe(false);
     expect(isOpen(await page(c.id, '?done=batch_created'))).toBe(false);
     expect(isOpen(await page(c.id, '?done=nonsense'))).toBe(false);
+    expect(isOpen(await page(c.id, '?done=stage_moved'))).toBe(false); // the Pipeline is outside the section
+  });
+
+  it('a Pipeline move leaves it closed; Reopen (inside it) opens it, and so does its error', async () => {
+    const c = await activeClub();
+    const a = await admin();
+    const lead = validateLead({ clubName: 'Quiet PC', suburb: 'Newtown', postcode: '2042', contactName: 'Jo', contactEmail: BILLING, contactPhone: '0412 345 678', memberCount: '40', message: '', preferredTimes: '' }, { isProduction: false, allowList: ALLOW });
+    if (!lead.ok) throw new Error('bad fixture');
+    const leadId = (await createLead(t.db, lead.input, { isProduction: false, now: t.clock.now })).clubId;
+    const moved = await a.post(`/admin/clubs/${leadId}/stage`, { to: 'meeting' });
+    expect(moved.headers.get('location')).toBe(`/admin/clubs/${leadId}?done=stage_moved`);
+    expect(isOpen(await page(leadId, '?done=stage_moved'))).toBe(false);
+
+    await t.db.query(`UPDATE clubs SET status = 'inactive' WHERE id = $1`, [c.id]);
+    const wrong = await a.post(`/admin/clubs/${c.id}/stage`, { to: 'meeting' }); // only Reopen as a lead is offered
+    expect(wrong.status).toBe(400);
+    expect(isOpen(await wrong.text())).toBe(true);
+    const reopened = await a.post(`/admin/clubs/${c.id}/stage`, { to: 'lead' });
+    expect(reopened.headers.get('location')).toBe(`/admin/clubs/${c.id}?done=club_reopened`);
+    expect(await page(c.id, '?done=club_reopened')).toContain('Reopened as a lead.');
   });
 
   it('open after each of its own actions', async () => {
     const c = await activeClub();
     for (const done of EDIT_SECTION_DONE) expect(isOpen(await page(c.id, `?done=${done}`)), done).toBe(true);
     expect([...EDIT_SECTION_DONE].sort()).toEqual([
-      'agreement_accepted', 'agreement_accepted_active', 'agreement_sent', 'club_active', 'club_inactive', 'club_saved', 'club_saved_override', 'club_saved_venue', 'link_replaced', 'link_sent', 'stage_moved',
+      'agreement_accepted', 'agreement_accepted_active', 'agreement_sent', 'club_active', 'club_inactive', 'club_reopened', 'club_saved', 'club_saved_override', 'club_saved_venue', 'link_replaced', 'link_sent',
     ]);
   });
 
@@ -163,6 +185,11 @@ describe('F4: open after its actions and their errors, closed otherwise', () => 
       await done(`/admin/clubs/${c.id}/active`, { active: 'no' }),
       await done(`/admin/clubs/${c.id}/active`, { active: 'yes' }),
     ];
+    // Recording the reply on a club that is already Active.
+    await sendAgreement(t.db, { clubId: c.id, isProduction: false, now: t.clock.now });
+    const version = /<select name="version"><option value="(\d+)"/.exec(await page(c.id))![1]!;
+    seen.push(await done(`/admin/clubs/${c.id}/agreement/accept`, { version, acceptedOn: '2026-12-10', acceptedBy: 'Sam Payer', note: '' }));
+    expect(seen.at(-1)).toBe('agreement_accepted');
     for (const d of seen) expect(EDIT_SECTION_DONE as readonly string[], d).toContain(d);
   });
 
@@ -177,6 +204,8 @@ describe('F4: open after its actions and their errors, closed otherwise', () => 
       [`/admin/clubs/${leadId}/active`, { active: 'no' }],
       [`/admin/clubs/${c.id}/agreement/accept`, { version: '999', acceptedOn: '2026-12-10', acceptedBy: '' }],
       [`/admin/clubs/${leadId}/link/send`, {}],
+      [`/admin/clubs/${leadId}/link/replace`, {}],
+      [`/admin/clubs/${leadId}/agreement/send`, {}],
     ] as const) {
       const r = await a.post(path, fields);
       expect(r.status, path).toBe(400);
@@ -192,6 +221,7 @@ describe('F5: the Agreement table still lands where it is', () => {
       const html = await page(c.id, q);
       expect(isOpen(html), q).toBe(true);
       expect(edit(html), q).toContain('<details class="section" id="agreement" open');
+      expect(edit(html), q).toMatch(new RegExp(`href="/admin/clubs/${c.id}\\?ap=\\d+[^"]*#agreement"|action="/admin/clubs/${c.id}#agreement"`));
     }
   });
 });

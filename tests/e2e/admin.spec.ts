@@ -461,6 +461,12 @@ test('a changed billing email offers to replace the club link, and Replace is da
   await expect(page.getByTestId('edit-standing')).toContainText('club link last sent');
 
   await openEdit(page);
+  // The details form keeps its layout inside the section: a grid, bordered fieldsets with bold legends.
+  const details = page.getByTestId('club-details');
+  await expect(details).toHaveCSS('display', 'grid');
+  await expect(details.locator('fieldset').first()).toHaveCSS('border-top-width', '1px');
+  await expect(details.locator('legend').first()).toHaveCSS('font-weight', '600');
+  await expect(page.getByTestId('agreement-section').locator(':scope > summary h3')).toHaveCSS('display', 'inline');
   await page.getByLabel('Billing email (invoices go here)').fill(`pat-${testInfo.project.name}@example.com`);
   await page.getByTestId('club-details').getByRole('button', { name: 'Save' }).click();
   // SCRUM-130 UAT: the page lands on the prompt, right under Save, on screen without scrolling.

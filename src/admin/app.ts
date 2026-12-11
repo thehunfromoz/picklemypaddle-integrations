@@ -145,6 +145,7 @@ const DONE: Record<string, string> = {
   club_saved_override: 'Club details saved. The venue changed, so the pickup-or-post default was worked out again, but this club has your own override, which still applies: set Method to “Use the service area’s default” to follow the new venue.',
   club_inactive: 'The club is now inactive.',
   club_active: 'The club is active again.',
+  club_reopened: 'Reopened as a lead.',
   batch_created: 'Batch recorded.',
   return_label: 'Return label saved.',
   batch_invoiced: 'Invoiced: the invoice email goes out within a minute. The batch goes back once the club has paid.',
@@ -730,10 +731,11 @@ export function createAdminApp(deps: AdminDeps) {
     try {
       const moved = await moveClub(deps.db, club.id, field(await c.req.parseBody(), 'to') ?? '', now());
       log('admin_club_moved', { club: club.id, from: moved.from, to: moved.to });
-      return c.redirect(`/admin/clubs/${club.id}?done=stage_moved`, 303);
+      // SCRUM-130 UAT: Reopen is in the Edit section (the pipeline moves are not), so it has its own result.
+      return c.redirect(`/admin/clubs/${club.id}?done=${moved.from === 'inactive' ? 'club_reopened' : 'stage_moved'}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, undefined, club.status === 'inactive');
     }
   });
   app.post('/admin/clubs/:id/meeting', async (c) => {
