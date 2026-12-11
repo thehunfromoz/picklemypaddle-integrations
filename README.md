@@ -150,6 +150,10 @@ reminder. On staging, the admin's **Send review reminder now (test)** sends it w
 such button or route in production). The admin marks reviewed orders ("Reviewed", or "Reviewed
 (private)" without permission to quote), and HubSpot gets the same flag (below).
 
+**No reward in the ask (SCRUM-87, decided 30 Oct 2026).** The Posted back email and the reminder never
+mention a launch offer, reward or free re-grit (`tests/payments-paperwork.test.ts`). A testimonial from
+someone who had a launch code gets a footnote on the site instead (`incentive` in the site's data).
+
 ## Order statuses (SCRUM-72, decided 26 Oct 2026)
 
 Submitted → Questions → Accepted → Paid → In queue → Re-gritted → Posted back → Completed, plus the
@@ -248,6 +252,10 @@ still pays something (Accept refuses an A$0 total). Direct orders only.
 ## Payments (SCRUM-82, decided 30 Oct and 2 Nov 2026)
 
 Cards are entered only on Stripe's own Checkout pages (PCI SAQ A); no card details reach us.
+
+**No Stripe customers (SCRUM-87).** Checkout gets the customer's (or a club's billing) email only,
+never `customer` or `customer_creation`, so erasure has no Stripe customer to delete; the privacy
+policy and infra `runbooks/deletion.md` rely on it (`tests/payments-paperwork.test.ts`).
 
 - **Pay now** is on the private status page, only while the order is Accepted. It posts the status
   token to **`POST /api/orders/pay`**, which makes a fresh Checkout Session for the total saved at
