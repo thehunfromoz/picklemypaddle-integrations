@@ -67,6 +67,7 @@ ol.history li, ul.notes li, ul.outbox li { background: #fff; border: 1px solid v
 .flash.error { background: var(--bad-bg); color: var(--bad); }
 .flash.done { background: var(--ok-bg); color: var(--green); }
 .flash.warn { background: var(--warn-bg); color: var(--warn); }
+#replace-prompt { scroll-margin: 1rem 0; } /* SCRUM-130 UAT: a save lands on it, not flush with the edge */
 details.action { background: #fff; border: 1px solid var(--line); border-radius: .5rem; margin: 0 0 .5rem; }
 details.action summary { cursor: pointer; padding: .7rem .9rem; font-weight: 600; }
 details.action form { padding: 0 .9rem .9rem; display: grid; gap: .6rem; }

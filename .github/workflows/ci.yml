@@ -37,7 +37,7 @@ jobs:
     with:
       container-test: ci/container-test.sh
       # SCRUM-109: amd64 for the VPS, arm64 for the Mac Studio staging VM (home-vps1). The amd64 image
-      # is the one tested (under the old Penryn CPU) and scanned; arm64 is built on every run and
+      # is the one tested; both are scanned (SCRUM-110); arm64 is built on every run and
       # published with it. This image has no extra images, so no extra-image-builds are needed.
       platforms: linux/amd64,linux/arm64
       # SCRUM-64: the container test also runs the test suite against a real Postgres 18 beside

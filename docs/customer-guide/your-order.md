@@ -18,7 +18,9 @@ joins the queue → re-gritted → posted back to you → done.
 ## 1. Send your order
 
 1. Fill in the order form: your name, email and return address.
-2. For each paddle, give the brand and model, and add a **front** and a **back** photo.
+2. For each paddle, give the brand and model, and add a **front** and a **back** photo. Send them
+   full size, at least 1,200 pixels on the long side, so we can see the faces clearly. On a computer,
+   export them from Photos as JPEG at Full Size (HEIC files can't be uploaded).
 3. Tick the boxes to confirm you've read them, then click **Submit for review**.
 
 You'll see a confirmation with your **reference** and your private status link. Keep the link:

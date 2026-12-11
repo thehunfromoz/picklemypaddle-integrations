@@ -14,6 +14,9 @@ const axe = async (page: Page) => expect((await new AxeBuilder({ page }).withTag
 /** A <summary> (the button inside its <details> has the same words). */
 const summary = (page: Page, text: string) => page.locator('summary', { hasText: new RegExp(`^${text.replace(/[()]/g, '\\$&')}$`) });
 
+/** SCRUM-130 UAT: "Edit the club's details" holds the details, the club link, the agreement and Make inactive. */
+const openEdit = (page: Page) => page.getByTestId('edit-section').locator(':scope > summary').click();
+
 async function moveTo(page: Page, label: string, fill?: (page: Page) => Promise<void>) {
   await summary(page, `Move to ${label}`).click(); // opens the <details>
   if (fill) await fill(page);
@@ -265,7 +268,7 @@ test('a club lead: the enquiry, a meeting date and the pipeline', async ({ page 
   await expect(page.getByRole('heading', { name: 'The enquiry' })).toHaveCount(0);
 
   // One details form: the size and Method saved together, each in the log.
-  await summary(page, 'Edit the club’s details').click();
+  await openEdit(page);
   await expect(page.getByLabel('Contact’s name', { exact: true })).toHaveValue('Jo Treasurer');
   await page.getByLabel(/^Rough size/).fill('45');
   await page.getByLabel('Method').selectOption('postal');
@@ -308,6 +311,9 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   const openAgreement = () => agreement.locator(':scope > summary').click();
   await expect(page.getByTestId('agreement-standing')).toHaveText('not sent yet');
   await expect(page.getByText('Not sent yet.')).toBeHidden();
+  // SCRUM-130 UAT: the agreement is inside the Edit section, closed on a plain visit.
+  await expect(page.getByTestId('edit-standing')).toHaveText('Agreement not sent yet');
+  await openEdit(page);
   await openAgreement();
   await expect(page.getByText('Not sent yet.')).toBeVisible();
   await axe(page);
@@ -336,6 +342,7 @@ test('the club agreement: send it, then record the “I agree” reply and the c
   await page.getByRole('button', { name: 'Search' }).click();
   await expect(page.getByTestId('change-log')).toContainText('"acceptedBy":"Jo Treasurer"');
   await expect(page.getByTestId('change-log')).not.toContainText('Replied by email');
+  await openEdit(page); // the search reloaded the page, with the section closed
   await page.getByRole('button', { name: 'Replace club link' }).click();
   await expect(page.getByRole('status')).toContainText('every earlier club link has stopped working');
 });
@@ -451,13 +458,21 @@ test('a changed billing email offers to replace the club link, and Replace is da
   await page.getByRole('link', { name: `E2E Link ${testInfo.project.name}` }).click();
   await expect(page.getByTestId('link-dates')).toContainText('Last replaced: never');
   await expect(page.getByTestId('replace-prompt')).toHaveCount(0);
+  await expect(page.getByTestId('edit-standing')).toContainText('club link last sent');
 
-  await summary(page, 'Edit the club’s details').click();
+  await openEdit(page);
   await page.getByLabel('Billing email (invoices go here)').fill(`pat-${testInfo.project.name}@example.com`);
   await page.getByTestId('club-details').getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('status').first()).toHaveText('Club details saved.');
+  // SCRUM-130 UAT: the page lands on the prompt, right under Save, on screen without scrolling.
+  await expect(page).toHaveURL(/replace=1#replace-prompt$/);
   const prompt = page.getByTestId('replace-prompt');
   await expect(prompt).toContainText('A contact’s email changed');
+  await expect(prompt).toBeInViewport({ ratio: 1 });
+  const save = await page.getByTestId('details-save').boundingBox();
+  const box = await prompt.boundingBox();
+  expect(box!.y).toBeGreaterThan(save!.y);
+  expect(box!.y - (save!.y + save!.height)).toBeLessThan(80);
+  await expect(page.getByRole('status').first()).toHaveText('Club details saved.');
   await axe(page);
   await prompt.getByRole('button', { name: 'Replace club link' }).click();
   await expect(page.getByRole('status').first()).toContainText('Replaced: every earlier club link');

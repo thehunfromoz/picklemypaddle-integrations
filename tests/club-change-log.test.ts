@@ -58,9 +58,20 @@ async function customer(batches = 0) {
 const page = async (id: string, query = '') => (await (await makeAdmin(t)).get(`/admin/clubs/${id}${query}`)).text();
 const log = (id: string) => clubChangeLog(t.db, id);
 const h2s = (html: string) => [...html.matchAll(/<h2[^>]*>([^<]+)</g)].map((m) => m[1]!.trim());
+const h3s = (html: string) => [...html.matchAll(/<h3[^>]*>([^<]+)</g)].map((m) => m[1]!.trim());
+/** The Edit section's own markup (SCRUM-130 UAT); a nested <details> closes before it does. */
+function edit(html: string): string {
+  const start = html.indexOf('data-testid="edit-section"');
+  expect(start).toBeGreaterThan(-1);
+  let depth = 1;
+  const re = /<details\b|<\/details>/g;
+  re.lastIndex = start;
+  for (let m; (m = re.exec(html)); ) if ((depth += m[0] === '</details>' ? -1 : 1) === 0) return html.slice(start, m.index);
+  throw new Error('the Edit section never closes');
+}
 
 describe('AC1: the order of the page', () => {
-  it('an Active club: details, Make inactive, pickups, record a batch, batches, agreement, link, disputed, log', async () => {
+  it('an Active club: the Edit section (details, link, agreement, Make inactive), pickups, record a batch, batches, log', async () => {
     const c = await customer(1);
     const html = await page(c.id);
     const at = (s: string) => {
@@ -69,33 +80,42 @@ describe('AC1: the order of the page', () => {
       return i;
     };
     const order = [
-      at('<summary>Edit the club’s details</summary>'), at('>Make inactive</button>'), at('<h2>Pickup requests</h2>'), at('<summary>Record a batch received</summary>'),
-      at('<h2 id="batches">Batches</h2>'), at('<h2>Club link</h2>'), at('<h2 id="change-log">Club Change Log</h2>'),
+      at('<summary><h2>Edit the club’s details</h2>'), at('<h3 id="club-link">Club link</h3>'), at('>Make inactive</button>'), at('<h2>Pickup requests</h2>'),
+      at('<summary>Record a batch received</summary>'), at('<h2 id="batches">Batches</h2>'), at('<h2 id="change-log">Club Change Log</h2>'),
     ];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).not.toContain('<h2>Pipeline</h2>');
+    // Make inactive, the link and the agreement are inside the section; the pickups and batches aren't.
+    const inside = edit(html);
+    for (const s of ['data-testid="club-details"', '<h3 id="club-link">', 'data-testid="agreement-section"', '>Make inactive</button>']) expect(inside, s).toContain(s);
+    for (const s of ['<h2>Pickup requests</h2>', 'Record a batch received', '<h2 id="batches">']) expect(inside, s).not.toContain(s);
+    expect(html.split('>Make inactive</button>')).toHaveLength(2);
+    expect(html.split('action="/admin/clubs/' + c.id + '/link/send"')).toHaveLength(2);
   });
 
   it('the Pipeline is first, and only while the club is Lead, Meeting arranged or Agreement sent', async () => {
     const id = await lead();
     let html = await page(id);
     expect(h2s(html)[0]).toBe('Pipeline');
-    expect(html.indexOf('<h2>Pipeline</h2>')).toBeLessThan(html.indexOf('<summary>Edit the club’s details'));
+    expect(html.indexOf('<h2>Pipeline</h2>')).toBeLessThan(html.indexOf('<summary><h2>Edit the club’s details'));
     await moveClub(t.db, id, 'inactive', t.clock.now);
     html = await page(id);
     expect(html).not.toContain('<h2>Pipeline</h2>');
     expect(html).toContain('>Reopen as a lead</button>'); // the way back for a lead that went quiet
   });
 
-  it('the agreement comes after the batches, and before the club link and the log', async () => {
+  it('the agreement is in the Edit section, after the club link (SCRUM-130 UAT); the batches and log stay outside it', async () => {
     const id = await lead();
     await moveClub(t.db, id, 'meeting', t.clock.now);
     await sendAgreement(t.db, { clubId: id, isProduction: false, now: t.clock.now });
     const html = await page(id);
-    expect(h2s(html).filter((h) => ['Batches', 'Agreement', 'Club Change Log'].includes(h))).toEqual(['Batches', 'Agreement', 'Club Change Log']); // not Active: no club link yet
+    expect(h2s(html)).not.toContain('Agreement');
+    expect(h3s(edit(html))).toEqual(['Agreement']); // not Active: no club link yet, and no Make inactive
     const active = await customer(1);
     await sendAgreement(t.db, { clubId: active.id, isProduction: false, now: t.clock.now });
-    expect(h2s(await page(active.id)).filter((h) => ['Batches', 'Agreement', 'Club link', 'Club Change Log'].includes(h))).toEqual(['Batches', 'Agreement', 'Club link', 'Club Change Log']);
+    const activeHtml = await page(active.id);
+    expect(h3s(edit(activeHtml))).toEqual(['Club link', 'Agreement', 'Active or inactive']);
+    expect(h2s(activeHtml).filter((h) => ['Edit the club’s details', 'Batches', 'Club Change Log'].includes(h))).toEqual(['Edit the club’s details', 'Batches', 'Club Change Log']);
   });
 });
 
@@ -140,7 +160,7 @@ describe('AC2: one details form', () => {
     const body = await bad.text();
     expect(body).toContain('Give the billing contact’s name');
     expect(body).toContain('value="Typed Suburb"');
-    expect(body).toMatch(/<details class="action" id="details" open>/);
+    expect(body).toMatch(/<details class="section" id="details" open data-testid="edit-section">/);
     expect(() => validateClubDetails({ name: 'X', billingName: 'Jo' }, 'lead', GUARD)).toThrow(/billing email/);
     expect(validateClubDetails({ name: 'X', contactEmail: CONTACT.email }, 'lead', GUARD).billing).toBeNull();
     expect(() => validateClubDetails({ name: 'X' }, 'lead', GUARD)).toThrow(/contact’s email, or the billing details/);
@@ -265,7 +285,7 @@ describe('SCRUM-125 UAT: the Agreement section', () => {
         batches: [], today: '2026-12-10', agreements, live: null, pickups: [], disputed: [], log: [], link: { working: false, lastSent: null, lastReplaced: null }, query: parseClubPageQuery((k) => query[k]),
       });
     const closed = render({});
-    expect(closed).toContain('<details class="section" id="agreement" data-testid="agreement-section"><summary><h2>Agreement</h2>');
+    expect(closed).toContain('<details class="section" id="agreement" data-testid="agreement-section"><summary><h3>Agreement</h3>');
     expect(closed).toContain('<span class="small" data-testid="agreement-standing">0.3 accepted 5 Nov 2026; 0.1, 0.2, 0.4 waiting for “I agree”</span>');
     const rows = (html: string) => (html.slice(html.indexOf('data-testid="agreements"'), html.indexOf('</table>', html.indexOf('data-testid="agreements"'))).match(/<tr>/g) ?? []).length - 1;
     expect(rows(closed)).toBe(3);

@@ -55,7 +55,7 @@ describe('the Replace prompt after a contact change (AC4)', () => {
     const { club: c, admin } = await clubWithLink();
     const r = await postClubDetails(admin, t.db, c.id, { billingEmail: NEW_BILLING });
     expect(r.status).toBe(303);
-    expect(location(r)).toBe(`/admin/clubs/${c.id}?done=club_saved&replace=1`);
+    expect(location(r)).toBe(`/admin/clubs/${c.id}?done=club_saved&replace=1#replace-prompt`);
     const html = await club(admin, c.id, '?done=club_saved&replace=1');
     expect(prompt(html)).toBe(true);
     expect(html).toContain('A contact’s email changed');
@@ -67,7 +67,7 @@ describe('the Replace prompt after a contact change (AC4)', () => {
   it('a changed enquiry contact email does the same', async () => {
     const { club: c, admin } = await clubWithLink();
     const r = await postClubDetails(admin, t.db, c.id, { contactEmail: 'kim@test.picklemypaddle.com' });
-    expect(location(r)).toBe(`/admin/clubs/${c.id}?done=club_saved&replace=1`);
+    expect(location(r)).toBe(`/admin/clubs/${c.id}?done=club_saved&replace=1#replace-prompt`);
   });
 
   it('a changed name, phone, address, ABN, venue size or notes does not', async () => {
