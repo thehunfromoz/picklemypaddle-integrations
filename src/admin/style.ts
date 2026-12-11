@@ -67,9 +67,11 @@ ol.history li, ul.notes li, ul.outbox li { background: #fff; border: 1px solid v
 .flash.error { background: var(--bad-bg); color: var(--bad); }
 .flash.done { background: var(--ok-bg); color: var(--green); }
 .flash.warn { background: var(--warn-bg); color: var(--warn); }
+#replace-prompt { scroll-margin: 1rem 0; } /* SCRUM-130 UAT: a save lands on it, not flush with the edge */
 details.action { background: #fff; border: 1px solid var(--line); border-radius: .5rem; margin: 0 0 .5rem; }
 details.action summary { cursor: pointer; padding: .7rem .9rem; font-weight: 600; }
-details.action form { padding: 0 .9rem .9rem; display: grid; gap: .6rem; }
+details.action form, form.details { padding: 0 .9rem .9rem; display: grid; gap: .6rem; }
+form.details { background: #fff; border: 1px solid var(--line); border-radius: .5rem; padding: .9rem; margin: .5rem 0; } /* SCRUM-130 UAT: the details form, now in the Edit section */
 label { display: grid; gap: .2rem; font-size: .95rem; }
 label.check { display: flex; gap: .5rem; align-items: center; justify-content: flex-start; }
 label.check input { width: auto; flex: none; margin: 0; }
@@ -126,11 +128,11 @@ article.doc { overflow-wrap: anywhere; }
 table.log code { white-space: pre; word-break: normal; overflow-wrap: normal; }
 .table-foot { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: center; }
 .table-foot form.list-options { margin: 0; }
-details.action fieldset { border: 1px solid var(--line); border-radius: .4rem; display: grid; gap: .6rem; padding: .6rem .8rem; margin: 0; }
+details.action fieldset, form.details fieldset { border: 1px solid var(--line); border-radius: .4rem; display: grid; gap: .6rem; padding: .6rem .8rem; margin: 0; }
 details.section { margin: 1.75rem 0 .5rem; }
 details.section > summary { cursor: pointer; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
-details.section > summary h2 { display: inline; border: 0; margin: 0; padding: 0; }
-details.action fieldset legend { font-weight: 600; padding: 0 .3rem; }
+details.section > summary :is(h2, h3) { display: inline; border: 0; margin: 0; padding: 0; }
+details.action fieldset legend, form.details fieldset legend { font-weight: 600; padding: 0 .3rem; }
 /* SCRUM-114: the link-request counters sit behind one line. */
 details.link-requests { margin: 1.5rem 0; }
 details.link-requests > summary { cursor: pointer; }

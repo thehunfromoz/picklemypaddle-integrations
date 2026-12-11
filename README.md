@@ -103,8 +103,8 @@ links. Until then it changes nothing, so no working link is ever lost.
   the image. On a Mac, `auto` uses the libvips tools if installed (`brew install vips`), otherwise
   sharp. The tests run every photo case against each engine available; CI installs the libvips
   tools and requires them (`REQUIRE_VIPS=1`).
-- **Don't add native modules that need a newer CPU.** The container test starts the image under
-  an emulated Core 2 (Penryn) CPU, home-server's class, and places an order through it.
+- **Check native modules on amd64 and arm64.** The images run on both (production and staging). The
+  old-CPU container test (an emulated Penryn, for the retired home-server) was retired by SCRUM-110.
 - Only the re-encoded copy is written, under a random name in `PHOTO_DIR`, a private volume that
   nothing serves. The database keeps the path, size and dimensions, never the image.
 
@@ -886,7 +886,6 @@ Docker image and, beside a real Postgres 18, checks that it:
 - starts healthy as a non-root user, migrates and reports the database on `/api/status`;
 - takes a real order end to end and stores a metadata-free 2560 px photo;
 - contains no sharp, uses the libvips tools, and runs read-only like the stacks;
-- starts and takes an order on an emulated Penryn CPU (home-server class, no SSE4.2);
 - refuses a 61 MB body with 413;
 - passes Trivy (Alpine's libvips packages included).
 

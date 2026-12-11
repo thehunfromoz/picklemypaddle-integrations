@@ -145,6 +145,7 @@ const DONE: Record<string, string> = {
   club_saved_override: 'Club details saved. The venue changed, so the pickup-or-post default was worked out again, but this club has your own override, which still applies: set Method to “Use the service area’s default” to follow the new venue.',
   club_inactive: 'The club is now inactive.',
   club_active: 'The club is active again.',
+  club_reopened: 'Reopened as a lead.',
   batch_created: 'Batch recorded.',
   return_label: 'Return label saved.',
   batch_invoiced: 'Invoiced: the invoice email goes out within a minute. The batch goes back once the club has paid.',
@@ -572,7 +573,8 @@ export function createAdminApp(deps: AdminDeps) {
     abn: field(body, 'abn') ?? null,
     notes: field(body, 'notes') ?? null,
   });
-  const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: DetailsForm) =>
+  /** `openEdit`: an error from one of the Edit section's actions (SCRUM-130 UAT), so the section is drawn open. */
+  const clubPageFor = async (c: Context<Env>, club: Club, flash?: Flash, status: 200 | 400 = 200, form?: DetailsForm, openEdit = false) =>
     c.html(
       clubPage(ctx(c), club, {
         batches: await listBatches(deps.db, { clubId: club.id }),
@@ -585,6 +587,7 @@ export function createAdminApp(deps: AdminDeps) {
         log: await clubChangeLog(deps.db, club.id),
         link: await clubLinkFacts(deps.db, club.id),
         query: parseClubPageQuery((name) => c.req.query(name)),
+        openEdit,
       }, flash, form),
       status,
     );
@@ -704,7 +707,8 @@ export function createAdminApp(deps: AdminDeps) {
       const offerReplace =
         saved.contactEmailChanged && club.status === 'active' &&
         (await clubLinkFacts(deps.db, club.id).then((f) => f.working, (e) => (logError('club_link_facts_failed', e, { club: club.id }), false)));
-      return c.redirect(`/admin/clubs/${club.id}?done=${done}${offerReplace ? '&replace=1' : ''}`, 303);
+      // SCRUM-130 UAT: the prompt sits right under Save; the fragment brings it on screen.
+      return c.redirect(`/admin/clubs/${club.id}?done=${done}${offerReplace ? '&replace=1#replace-prompt' : ''}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
       return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, form);
@@ -715,7 +719,7 @@ export function createAdminApp(deps: AdminDeps) {
     if (!club) return c.html(notFoundPage(ctx(c), 'No such club.'), 404);
     const active = field(await c.req.parseBody(), 'active') === 'yes';
     if (!(await setClubActive(deps.db, club.id, active, now()))) {
-      return clubPageFor(c, club, { kind: 'error', text: active ? 'A club becomes Active when you record its “I agree” reply, and it needs its billing details first.' : 'Only an Active club can be made inactive here.' }, 400);
+      return clubPageFor(c, club, { kind: 'error', text: active ? 'A club becomes Active when you record its “I agree” reply, and it needs its billing details first.' : 'Only an Active club can be made inactive here.' }, 400, undefined, true);
     }
     log('admin_club_active', { club: club.id, active });
     return c.redirect(`/admin/clubs/${club.id}?done=${active ? 'club_active' : 'club_inactive'}`, 303);
@@ -727,10 +731,11 @@ export function createAdminApp(deps: AdminDeps) {
     try {
       const moved = await moveClub(deps.db, club.id, field(await c.req.parseBody(), 'to') ?? '', now());
       log('admin_club_moved', { club: club.id, from: moved.from, to: moved.to });
-      return c.redirect(`/admin/clubs/${club.id}?done=stage_moved`, 303);
+      // SCRUM-130 UAT: Reopen is in the Edit section (the pipeline moves are not), so it has its own result.
+      return c.redirect(`/admin/clubs/${club.id}?done=${moved.from === 'inactive' ? 'club_reopened' : 'stage_moved'}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, undefined, club.status === 'inactive');
     }
   });
   app.post('/admin/clubs/:id/meeting', async (c) => {
@@ -755,7 +760,7 @@ export function createAdminApp(deps: AdminDeps) {
       return c.redirect(`/admin/clubs/${club.id}?done=agreement_sent`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, undefined, true);
     }
   });
   app.post('/admin/clubs/:id/agreement/accept', async (c) => {
@@ -770,7 +775,7 @@ export function createAdminApp(deps: AdminDeps) {
       return c.redirect(`/admin/clubs/${club.id}?done=${r.becameActive ? 'agreement_accepted_active' : 'agreement_accepted'}`, 303);
     } catch (err) {
       if (!(err instanceof ClubError)) throw err;
-      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+      return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, undefined, true);
     }
   });
   // SCRUM-95: the club's private link. Send makes a new link (earlier ones keep working); Replace stops them all first.
@@ -784,7 +789,7 @@ export function createAdminApp(deps: AdminDeps) {
         return c.redirect(`/admin/clubs/${club.id}?done=${kind === 'replace' ? 'link_replaced' : 'link_sent'}`, 303);
       } catch (err) {
         if (!(err instanceof ClubError)) throw err;
-        return clubPageFor(c, club, { kind: 'error', text: err.message }, 400);
+        return clubPageFor(c, club, { kind: 'error', text: err.message }, 400, undefined, true);
       }
     });
   }

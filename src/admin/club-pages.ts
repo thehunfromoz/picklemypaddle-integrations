@@ -250,7 +250,15 @@ export interface ClubPageQuery {
   agreementOpen: boolean;
   /** SCRUM-130: just saved a changed contact email: offer to Replace the club link. */
   replacePrompt: boolean;
+  /** SCRUM-130 UAT: back from one of the Edit section's own actions, so it is drawn open. */
+  editOpen: boolean;
 }
+
+/** SCRUM-130 UAT: the "done" results of the actions inside "Edit the club's details". */
+export const EDIT_SECTION_DONE = [
+  'club_saved', 'club_saved_venue', 'club_saved_override', 'link_sent', 'link_replaced', 'agreement_sent',
+  'agreement_accepted', 'agreement_accepted_active', 'club_inactive', 'club_active', 'club_reopened',
+] as const;
 
 export function parseClubPageQuery(get: (name: string) => string | undefined): ClubPageQuery {
   const num = (v: string | undefined) => (v && /^\d{1,5}$/.test(v) ? Number(v) : NaN);
@@ -267,6 +275,7 @@ export function parseClubPageQuery(get: (name: string) => string | undefined): C
     page, per, search: (get('lq') ?? '').trim().slice(0, MAX_LOG_SEARCH), invoice: /^PMP-INV-\d{1,10}$/.test(inv) ? inv : null,
     agreementOpen: get(PARAMS.agreement.page) !== undefined || get(PARAMS.agreement.per) !== undefined,
     replacePrompt: get('replace') === '1',
+    editOpen: (EDIT_SECTION_DONE as readonly string[]).includes(get('done') ?? ''),
   };
 }
 
@@ -307,14 +316,46 @@ function pagedTable(clubId: string, q: ClubPageQuery, key: TableKey, label: stri
   });
 }
 
+/**
+ * SCRUM-130 UAT: everything that edits the club, together. The details keep their one form and one Save
+ * (SCRUM-125); the Replace prompt sits right under Save; then the club link, the agreement, and making the
+ * club inactive (or back), each its own form beside the details form, never inside it.
+ */
+function editSection(ctx: PageContext, club: Club, data: ClubPageData, form: DetailsForm | undefined): Html {
+  const q = data.query;
+  const open = !!form || q.replacePrompt || q.agreementOpen || q.editOpen || !!data.openEdit;
+  const standing = [
+    agreementStanding(club, data.agreements),
+    club.status === 'active' ? `club link last sent ${data.link.lastSent ? calendarDay(sydneyDate(data.link.lastSent)) : 'never'}` : '',
+  ].filter(Boolean).join(' · ');
+  return html`<details class="section" id="details"${open ? html` open` : ''} data-testid="edit-section"><summary><h2>Edit the club’s details</h2>${standing ? html` <span class="small" data-testid="edit-standing">${standing[0]!.toUpperCase() + standing.slice(1)}</span>` : ''}</summary>
+${detailsForm(ctx, club, form)}
+${replacePrompt(ctx, club, data.link, q.replacePrompt)}
+${linkSection(ctx, club, data.link)}
+${agreementSection(ctx, club, data.agreements, data.live, data.today, q)}
+${activeSection(ctx, club)}
+</details>`;
+}
+
+/**
+ * SCRUM-130: an offer, never automatic: a save never revokes anything. Only for a working link. Drawn right
+ * under Save, and the save's redirect points at it (#replace-prompt), so it is on screen without scrolling.
+ */
+function replacePrompt(ctx: PageContext, club: Club, facts: ClubLinkFacts, prompt: boolean): Html | string {
+  if (!prompt || !facts.working || club.status !== 'active') return '';
+  return html`<div class="flash warn" role="status" id="replace-prompt" data-testid="replace-prompt">
+<p><strong>A contact’s email changed.</strong> Replace the club link so the old copy stops working? Anyone who still has it, such as someone who has left the committee, can see the club’s batches and invoices and ask for pickups.</p>
+<form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
+</div>`;
+}
+
 /** SCRUM-125: the details, contact, venue, size and Method, in one form with one Save. */
 function detailsForm(ctx: PageContext, club: Club, form: DetailsForm | undefined): Html {
   const v = form ?? detailsFormOf(club);
   const billingNeeded = isCustomer(club);
   const eff = effectiveFulfilment(club);
   const req = billingNeeded ? html` required` : '';
-  return html`<details class="action" id="details"${form ? html` open` : ''}><summary>Edit the club’s details</summary>
-<form method="post" action="/admin/clubs/${club.id}" data-testid="club-details">
+  return html`<form method="post" action="/admin/clubs/${club.id}" class="details" data-testid="club-details">
   ${csrfField(ctx)}
   <label>Club name<input name="name" required maxlength="120" value="${v.name ?? ''}"></label>
   <fieldset><legend>Billing${billingNeeded ? '' : ' (needed before the club becomes Active; leave all three empty until then)'}</legend>
@@ -348,8 +389,8 @@ function detailsForm(ctx: PageContext, club: Club, form: DetailsForm | undefined
   </fieldset>
   <label>Notes (only you see them)<textarea name="notes" maxlength="${MAX_CLUB_NOTE}" rows="3">${v.notes ?? ''}</textarea></label>
   <p class="small">Invoices already issued keep the details they were issued with. Each save is in the Change Log (names, emails and phone numbers as “changed” only).</p>
-  <button type="submit">Save</button>
-</form></details>`;
+  <button type="submit" data-testid="details-save">Save</button>
+</form>`;
 }
 
 /** The pipeline (SCRUM-93): the meeting and the stage buttons, only while the club is on its way in (SCRUM-125). */
@@ -379,17 +420,34 @@ function stageButtons(ctx: PageContext, club: Club, moves: readonly ClubStatus[]
 /** Make inactive, or bring an inactive club back: as Active (it had been one) or as a lead. */
 function activeSection(ctx: PageContext, club: Club): Html | string {
   if (club.status === 'active') {
-    return html`<form method="post" action="/admin/clubs/${club.id}/active">
+    return html`<h3>Active or inactive</h3>
+<form method="post" action="/admin/clubs/${club.id}/active">
   ${csrfField(ctx)}<input type="hidden" name="active" value="no">
   <button type="submit" class="danger">Make inactive</button>
 </form>
 <p class="small">An inactive club keeps its batches and invoices; it just can’t have new batches.</p>`;
   }
   if (club.status !== 'inactive') return '';
-  return html`<div class="actions"><form method="post" action="/admin/clubs/${club.id}/active" class="inline">
+  return html`<h3>Active or inactive</h3>
+<div class="actions"><form method="post" action="/admin/clubs/${club.id}/active" class="inline">
   ${csrfField(ctx)}<input type="hidden" name="active" value="yes"><button type="submit">Reactivate</button>
 </form>${stageButtons(ctx, club, ['lead'])}</div>
 <p class="small">Reactivate a club that had agreed; reopen one that never did as a lead.</p>`;
+}
+
+/** Where the agreement stands, in a few words (SCRUM-125 UAT). */
+function standingText(agreements: ClubAgreement[]): string {
+  const waiting = agreements.filter((a) => !a.acceptedOn);
+  const accepted = agreements.filter((a) => a.acceptedOn).sort((a, b) => b.version - a.version)[0];
+  return accepted
+    ? `${accepted.label} accepted ${calendarDay(accepted.acceptedOn!)}${waiting.length ? `; ${waiting.map((a) => a.label).join(', ')} waiting for “I agree”` : ''}`
+    : waiting.length ? `${waiting.map((a) => a.label).join(', ')} sent, waiting for “I agree”` : 'not sent yet';
+}
+
+/** SCRUM-130 UAT: the agreement's standing for the Edit section's line, when the page shows an Agreement part. */
+function agreementStanding(club: Club, agreements: ClubAgreement[]): string {
+  const canSend = club.status === 'meeting' || club.status === 'agreement_sent' || club.status === 'active';
+  return canSend || agreements.length ? `agreement ${standingText(agreements)}` : '';
 }
 
 /** The club agreement: send the live version, and record the reply (SCRUM-94). */
@@ -399,17 +457,14 @@ function agreementSection(ctx: PageContext, club: Club, agreements: ClubAgreemen
   const waiting = agreements.filter((a) => !a.acceptedOn);
   const sendable = live && !agreements.some((a) => a.version === live.version && a.acceptedOn);
   // SCRUM-125 UAT: closed by default, with where things stand on its one line.
-  const accepted = agreements.filter((a) => a.acceptedOn).sort((a, b) => b.version - a.version)[0];
-  const standing = accepted
-    ? `${accepted.label} accepted ${calendarDay(accepted.acceptedOn!)}${waiting.length ? `; ${waiting.map((a) => a.label).join(', ')} waiting for “I agree”` : ''}`
-    : waiting.length ? `${waiting.map((a) => a.label).join(', ')} sent, waiting for “I agree”` : 'not sent yet';
+  const standing = standingText(agreements);
   const shown = pageOf(agreements, q.per.agreement, q.page.agreement);
   const table = html`<table class="list" data-testid="agreements"><thead><tr><th scope="col">Version</th><th scope="col">Sent</th><th scope="col">To</th><th scope="col">Accepted</th></tr></thead><tbody>${shown.rows.map(
     (a) => html`<tr><td>${a.label}</td><td>${when(a.sentAt)}</td><td>${a.sentTo}</td><td>${
       a.acceptedOn ? html`${calendarDay(a.acceptedOn)}, ${a.acceptedBy}${a.acceptedNote ? html` <span class="small">(${a.acceptedNote})</span>` : ''}` : 'Waiting for “I agree”'
     }</td></tr>`,
   )}</tbody></table>`;
-  return html`<details class="section" id="agreement"${q.agreementOpen ? html` open` : ''} data-testid="agreement-section"><summary><h2>Agreement</h2> <span class="small" data-testid="agreement-standing">${standing}</span></summary>
+  return html`<details class="section" id="agreement"${q.agreementOpen ? html` open` : ''} data-testid="agreement-section"><summary><h3>Agreement</h3> <span class="small" data-testid="agreement-standing">${standing}</span></summary>
 ${agreements.length ? pagedTable(club.id, { ...q, page: { ...q.page, agreement: shown.page } }, 'agreement', 'Agreements sent', table, shown, agreements.length) : html`<p class="empty">Not sent yet.</p>`}
 ${
   canSend && sendable
@@ -440,21 +495,12 @@ ${
 }
 
 /** The club's private link (SCRUM-95): send it or replace it. What happened to it is in the Change Log (SCRUM-125). */
-function linkSection(ctx: PageContext, club: Club, facts: ClubLinkFacts, prompt: boolean): Html | string {
-  if (club.status === 'inactive') return html`<h2>Club link</h2>
+function linkSection(ctx: PageContext, club: Club, facts: ClubLinkFacts): Html | string {
+  if (club.status === 'inactive') return html`<h3 id="club-link">Club link</h3>
 <p class="small">The club isn’t Active, so its link shows “this link is no longer active”.</p>`;
   if (club.status !== 'active') return '';
   const day = (d: Date | null) => (d ? calendarDay(sydneyDate(d)) : 'never');
-  return html`<h2>Club link</h2>
-${
-  // SCRUM-130: an offer, never automatic: a save never revokes anything. Only for a working link.
-  prompt && facts.working
-    ? html`<div class="flash warn" role="status" data-testid="replace-prompt">
-<p><strong>A contact’s email changed.</strong> Replace the club link so the old copy stops working? Anyone who still has it, such as someone who has left the committee, can see the club’s batches and invoices and ask for pickups.</p>
-<form method="post" action="/admin/clubs/${club.id}/link/replace" class="inline">${csrfField(ctx)}<button type="submit" class="danger">Replace club link</button></form>
-</div>`
-    : ''
-}
+  return html`<h3 id="club-link">Club link</h3>
 <p class="small">The club’s private page, /club#…, shows its batches, invoices and when to expect each batch back. It goes to ${
     [club.billingEmail, club.contactEmail].filter((e, i, a) => e && a.indexOf(e) === i).join(' and ') || 'the club’s contacts'
   }. Clubs can ask for it again from that page.</p>
@@ -515,6 +561,8 @@ export interface ClubPageData {
   /** SCRUM-130: whether the club's link works and when it was last sent and replaced. */
   link: ClubLinkFacts;
   query: ClubPageQuery;
+  /** SCRUM-130 UAT: an error from one of the Edit section's actions: draw it open. */
+  openEdit?: boolean;
 }
 
 export function clubPage(ctx: PageContext, club: Club, data: ClubPageData, flash?: Flash, form?: DetailsForm): string {
@@ -531,8 +579,7 @@ ${flashBox(flash)}
 }</p>
 ${crmLine(ctx, data.sync)}
 ${pipelineSection(ctx, club)}
-${detailsForm(ctx, club, form)}
-${activeSection(ctx, club)}
+${editSection(ctx, club, data, form)}
 ${club.status === 'active' || data.pickups.length ? html`<h2>Pickup requests</h2>
 ${data.pickups.length ? pickupRows(data.pickups, false) : html`<p class="empty">No pickup requests yet. The club asks from its private page${effectiveFulfilment(club) === 'local' ? '' : ' once Method is local pickup'}.</p>`}` : ''}
 ${
@@ -558,8 +605,6 @@ ${
 }
 <h2 id="batches">Batches</h2>
 ${batches.length ? pagedTable(club.id, { ...q, page: { ...q.page, batches: shownBatches.page } }, 'batches', 'Batches', batchRows(shownBatches.rows, false, today), shownBatches, batches.length) : html`<p class="empty">No batches yet.</p>`}
-${agreementSection(ctx, club, data.agreements, data.live, today, q)}
-${linkSection(ctx, club, data.link, q.replacePrompt)}
 ${disputedSection(club, data.disputed, q)}
 ${changeLogSection(club, data.log, q)}`,
   );

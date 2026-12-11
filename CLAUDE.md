@@ -10,7 +10,7 @@ this repo's `README.md`.
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e
-bash ci/container-test.sh     # the image under QEMU -cpu Penryn with a real Postgres 18 (Docker)
+bash ci/container-test.sh     # the image with a real Postgres 18 (Docker)
 ```
 
 `pnpm test` runs on PGlite. Stripe and HubSpot are faked at the HTTP boundary
@@ -21,7 +21,7 @@ bash ci/container-test.sh     # the image under QEMU -cpu Penryn with a real Pos
 - **Status changes go through `src/orders/transitions.ts`**, which also queues the email and the CRM sync.
 - `src/orders/rules.ts` is copied byte-for-byte into the site; change both, this one first.
 - **Images run on amd64 (production) and arm64 (staging, home-vps1):** check any new native dependency
-  or base image on both, and on the old Penryn CPU until SCRUM-110 retires that container test.
+  or base image on both (the old Penryn CPU test was retired by SCRUM-110).
 - A new required setting also goes in infra CI's "Real site image runs behind the gateway" job and
   in `docs/as-built.md`'s secrets table.
 - Dummy secrets in tests are assembled at runtime, so push protection doesn't reject them.
