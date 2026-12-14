@@ -124,6 +124,13 @@ describe('the admin handbook covers the admin (SCRUM-121)', () => {
     expect(missing).toEqual([]);
   });
 
+  // AC3: each procedure names what the club sees and receives.
+  it('every step of the club path says what the club sees', () => {
+    const steps = readFileSync(path.join(DIR, 'clubs.md'), 'utf8').split(/^## /m).filter((s) => /^\d\. /.test(s));
+    expect(steps).toHaveLength(9);
+    expect(steps.filter((s) => !s.includes('**Club view:**')).map((s) => s.split('\n')[0])).toEqual([]);
+  });
+
   it('no customer is told a payment link was sent: no email carries one', () => {
     expect(CUSTOMER_STATUS_LABELS.accepted).toBe('Accepted: ready to pay');
     for (const file of ['docs/admin-handbook/direct-order.md', 'docs/customer-guide/your-order.md']) {
