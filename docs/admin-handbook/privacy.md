@@ -16,7 +16,7 @@ and past erasures. The ledger is never deleted: it holds no customer names.
 
 For a dispute, for example.
 
-1. Open the order and find its **Retention** box.
+1. Open the order, find its **Retention** box and open **Keep it longer** (or **Change the extension**).
 2. Enter **Keep until** and the **Reason**, then **Save the extension**.
 
 **Remove the extension** undoes it.
@@ -26,7 +26,8 @@ For a dispute, for example.
 Reply within 30 days.
 
 1. **☰ Menu → Retention → Erase a customer**.
-2. Type their **Email address** and click **Show what would be erased**.
+2. Type their **Email address** and click **Show what would be erased**. If they have used more than
+   one address, do this once for each.
 3. Read the preview. An order still open must be finished or withdrawn first.
 4. Tick the box and click **Erase now**.
 5. Delete their email from your mailbox by hand: search their address, their order references and

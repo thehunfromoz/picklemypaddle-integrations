@@ -31,7 +31,8 @@ Removing someone from either place locks them out. Do both.
 | --- | --- |
 | Nothing loads | Check Tailscale is on. |
 | "this Tailscale login may not use the admin" | You are signed in to Tailscale as someone else, or your login isn't in the list. |
-| "no Tailscale identity" | You opened it from a shared or tagged device, or by another address. |
+| "no Tailscale identity" | You opened it from a shared or tagged device. |
+| "reachable only through Tailscale" | You used another address, or Tailscale is off. Use the saved address. |
 | "The admin is not set up yet" | The list is empty: set it, as above. |
 
 ## What this section leaves out

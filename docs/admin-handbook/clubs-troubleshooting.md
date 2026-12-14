@@ -41,7 +41,7 @@ is emailed to the club's contacts, and the batch is cancelled.
 | Case | What the invoice does |
 | --- | --- |
 | **6 or more paddles** posted to us | Takes off a **Postage allowance** (Australia Post's price for that many paddles from the venue). You can type a different amount. |
-| **2 or more re-gritted** | We pay the postage back to the club; nothing is charged for it. |
+| **2 or more re-gritted** | We pay the return postage; nothing is charged for it. |
 | **1 re-gritted**, no return label | Adds a **Return postage** line. A different amount needs a reason. |
 | **None re-gritted**, no return label | The invoice is for the return postage alone. |
 | A **prepaid return label** in the box | No return postage. Tick the label box before invoicing. |

@@ -77,7 +77,7 @@ const COVERED: Record<string, [string, string, string?]> = {
   'POST /admin/batches/:ref/refunds/owed-again': ['payments', 'The club owes this again'],
   'POST /admin/batches/:ref/refunds': ['payments', 'Record refund'],
   'POST /admin/batches/:ref/cancel': ['clubs', 'Cancel this batch'],
-  'POST /admin/batches/:ref/notes': ['clubs', 'Cancel this batch'],
+  'POST /admin/batches/:ref/notes': ['clubs', 'Save notes'],
   'GET /admin/docs': ['index', 'admin handbook'],
 };
 

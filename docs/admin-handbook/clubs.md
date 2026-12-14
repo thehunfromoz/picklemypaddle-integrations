@@ -42,7 +42,7 @@ are picked up or posted: leave **Use the service area’s default** unless you h
 
 ## 3. Send the agreement
 
-1. Open the club, then the **Agreement** section.
+1. Open the club, then **Edit the club’s details**, and open **Agreement** inside it.
 2. Click **Send agreement** (the button names the version).
 
 The club gets the full text, a printable page, and is asked to reply "I agree". Its status moves to
@@ -55,7 +55,7 @@ clubs**) and use the **Send agreement … to the ticked clubs** button under the
 
 The reply comes to your mailbox; nothing reads it for you.
 
-1. Open the club, then **Agreement → Record an “I agree” reply**.
+1. Open the club, then **Edit the club’s details → Agreement → Record an “I agree” reply**.
 2. Choose the **Version**, the **Date of the reply** and **Who replied**. Add a note if you like.
 3. Click **Record acceptance**.
 
@@ -114,6 +114,8 @@ turnaround can't be changed afterwards.
 
 *A collected batch.*
 
+**Save notes**, at the bottom of a batch page, keeps your own note on it.
+
 The invoice is emailed to the billing contact. It **can't be edited**: a mistake needs a
 [write-off](payments.md#write-off-part-of-an-invoice).
 
@@ -135,10 +137,15 @@ The club pays **before** the batch goes back.
 If **every** paddle came back unchanged there is nothing to invoice: use **Every paddle came back
 unchanged: return with no invoice**, then **Return, nothing to invoice**.
 
+**Except** a posted batch with no return label from a club on agreement 0.6 or later: that button is
+not shown. Invoice it with every paddle entered as unchanged, so the club pays the return postage, and
+return it once paid.
+
 ## The club's private link
 
 Each Active club has one link to a page showing its batches and invoices, where it can pay, ask for
-a pickup or say it has posted a box. **Anyone with the link can do those things**, so:
+a pickup or say it has posted a box. **Anyone with the link can do those things.** The buttons are on the
+club’s page under **Edit the club’s details → Club link**:
 
 - **Send club link** emails it to the club's contacts.
 - **Replace club link** stops every earlier link at once and sends a new one. Use it when the

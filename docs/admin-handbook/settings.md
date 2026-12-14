@@ -25,7 +25,8 @@ table is needed each July.** You can override the amount when you accept an orde
 
 1. Open **☰ Menu → Discount codes → Create codes**.
 2. Choose **One per person** (unique codes, used once each) or **Shared** (one code for many).
-3. Choose what it gives: free re-grit for some paddles, dollars off, or percent off.
+3. Type a **Prefix** (letters and digits), and choose what it gives: free re-grit for some paddles,
+   dollars off, or percent off.
 4. Set the uses, the last day and a note if you like, then click **Create codes**.
 
 **Stop one:** open it and click **Deactivate**. Orders already placed keep their discount.
