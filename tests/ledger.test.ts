@@ -457,6 +457,7 @@ describe('the admin ledger', () => {
     expect(page).toContain('Card payment, order PMP-');
     expect(page).toContain('href="/admin/ledger"');
     const id = (await entries()).find((e) => e.kind === 'expense')!.id;
+    expect(await (await admin.get(`/admin/ledger/entries/${id}`)).text()).toContain('Don’t put a customer’s name or details in the reason');
     r = await admin.post(`/admin/ledger/entries/${id}/reverse`, { reason: 'Entered twice' });
     expect(r.status).toBe(303);
     r = await admin.get('/admin/ledger/ledger-FY2026-27.csv');

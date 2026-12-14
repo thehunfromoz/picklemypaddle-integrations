@@ -3,7 +3,7 @@
 What to do when an order doesn't follow the [usual path](direct-order.md). Each item says what you
 see, what to do, and what the customer is told.
 
-> **Pilot section.** From the code and from test orders run on staging. Where something was not run
+> From the code and from test orders run on staging. Where something was not run
 > on staging, it says so. **[To confirm: …]** marks facts still to settle.
 
 | If… | Go to |

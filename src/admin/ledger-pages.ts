@@ -148,6 +148,7 @@ ${e.reversesId || e.reversedById
   ${csrfField(ctx)}
   <p class="small">Adds the exact opposite, dated today. This entry stays as it is. It changes the books only: no money moves and no order or invoice changes.</p>
   <label>Reason<input name="reason" required maxlength="${MAX_REASON}"></label>
+  <p class="small">Don’t put a customer’s name or details in the reason: the ledger is kept even after a customer is erased.</p>
   <button type="submit">Reverse entry ${e.id}</button>
 </form></details>`}`,
   );

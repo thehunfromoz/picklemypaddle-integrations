@@ -25,7 +25,7 @@ export type OrderStatus = (typeof STATUSES)[number];
 export const STATUS_LABELS: Record<OrderStatus, string> = {
   submitted: 'Received: we’re checking your photos',
   questions: 'We have a question: please check your email',
-  accepted: 'Accepted: payment link sent',
+  accepted: 'Accepted: ready to pay',
   paid: 'Paid: waiting for your paddle to arrive',
   in_queue: 'Arrived: in the re-grit queue',
   regritted: 'Re-gritted: getting ready to post back',

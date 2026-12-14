@@ -11,35 +11,30 @@ screen. Each section follows one job from start to finish and says, at every ste
 The usual path is documented in full. Statuses and events that are less common are listed in a table
 with what each means, and what to do about them is in the troubleshooting page.
 
-> **Who sees what (planned).** The **customer guide** is for customers and for you. This **admin
-> handbook** is for you only. Both are to be reachable from a Documentation entry in the admin's
-> menu; customers see only the customer guide on the website. This pilot is the Markdown. See the
-> pull request for how the HTML is proposed to follow.
-
-> **Status: pilot.** Only the first section is written. It is here so the level of detail and the
-> style can be agreed before the rest is written (SCRUM-121, in the documentation epic SCRUM-118).
+> The **customer guide** is for customers and for you. This **admin handbook** is for you only.
 > Anything marked **[To confirm: …]** is a fact the code or staging could not settle.
 
 ## Sections
 
-| # | Section | State |
-| --- | --- | --- |
-| 1 | [A direct order, start to finish](direct-order.md) | Pilot, for review |
-| 1b | [Troubleshooting: direct orders](troubleshooting.md) | Pilot, for review |
-| 2 | Daily and weekly routine | Not yet written |
-| 3 | Clubs: from first contact to a returned batch | Not yet written (depends on the club programme, SCRUM-95/96) |
-| 4 | Payments, receipts and invoices | Not yet written |
-| 5 | Settings: pricing, postage, discount codes, business details | Not yet written |
-| 6 | HubSpot: what is mirrored, and how to resync | Not yet written |
-| 7 | Privacy: deletion requests and retention | Not yet written |
-| 8 | When something looks wrong | Not yet written |
-| 9 | Signing in: the admin is reachable only over Tailscale | Not yet written |
-
-The list follows the scope of SCRUM-121. **[To confirm: Attila]** whether the order and the
-grouping suit you.
+| # | Section |
+| --- | --- |
+| 1 | [A direct order, start to finish](direct-order.md) |
+| 1b | [Troubleshooting: direct orders](troubleshooting.md) |
+| 2 | [Daily and weekly routine](routine.md) |
+| 3 | [Clubs: from first contact to a returned batch](clubs.md) |
+| 3b | [Troubleshooting: clubs](clubs-troubleshooting.md) |
+| 4 | [Payments, receipts and invoices](payments.md) |
+| 5 | [The ledger and the accountant's files](ledger.md) |
+| 6 | [Settings: prices, postage, discount codes, business details](settings.md) |
+| 7 | [HubSpot: what is copied there](hubspot.md) |
+| 8 | [Privacy: deletion requests and retention](privacy.md) |
+| 9 | [When something looks wrong](something-wrong.md) |
+| 10 | [Signing in](signing-in.md) |
 
 ## How to read the screenshots
 
+- The pictures in the direct-order pages are from **staging**; those in the other sections are from a
+  local copy of the admin with made-up data.
 - Every screenshot is from the **staging** site with **test data**: a made-up customer, a drawn
   stand-in for a paddle photo, and Stripe's test card. Nothing here is a real order.
 - Staging pages carry a yellow "Preview" bar, "TEST" badges and a "TEST order" notice. The live site
@@ -63,6 +58,6 @@ grouping suit you.
 
 ## Keeping the handbook true
 
-**[To confirm: Attila]** how this is checked. SCRUM-121 asks for the method to be recorded in
-`picklemypaddle-infra/docs/qa-gates.md`, and the upkeep story (SCRUM-122) is still in Backlog.
-Nothing in this pilot changes `qa-gates.md`.
+Automatic tests fail if the admin gains a screen or a button, or an order, batch or club gains a
+status, that this handbook doesn't cover, and if a button the handbook names is renamed. They can't
+tell that a description has gone out of date: that is checked when a feature changes.
