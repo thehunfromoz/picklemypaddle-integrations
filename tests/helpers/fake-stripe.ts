@@ -16,7 +16,11 @@ export interface FakeStripe {
   /** Status codes to answer the next requests with, in order. */
   failNext: number[];
   /** Fee Stripe takes on a charge. */
+  /** The payment intent a paid session got. */
+  intentOf(sessionId: string): string;
   feeFor(amount: number): number;
+  /** The GST part of the fee, when Stripe reports one. */
+  feeTax?: number;
   /** A transfer to the bank, as Stripe's balance records it (a negative amount). */
   payout(amount: number): void;
   /** Any other balance line (a dispute, a fee), for the ledger's check. */
@@ -44,6 +48,7 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
     events: [],
     failNext: [],
     feePending: false,
+    intentOf: (sessionId) => String(fs.sessions.get(sessionId)!.payment_intent),
     feeFor: (amount) => Math.round(amount * 0.0165) + 30,
     payout: undefined as unknown as FakeStripe['payout'],
     otherBalance: undefined as unknown as FakeStripe['otherBalance'],
@@ -126,7 +131,7 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
       return json(200, {
         id: pi.id, amount_received: pi.amount, currency: 'aud', created: pi.created,
         latest_charge: { id: pi.charge.id, created: pi.charge.created, amount_refunded: pi.charge.amount_refunded,
-          balance_transaction: fs.feePending ? null : expanded ? { id: id('txn'), fee: pi.charge.fee } : 'txn_unexpanded' },
+          balance_transaction: fs.feePending ? null : expanded ? { id: id('txn'), fee: pi.charge.fee, ...(fs.feeTax ? { fee_details: [{ type: 'stripe_fee', amount: pi.charge.fee - fs.feeTax }, { type: 'tax', amount: fs.feeTax }] } : {}) } : 'txn_unexpanded' },
       });
     }
     if (method === 'GET' && url.pathname === '/v1/balance_transactions') {

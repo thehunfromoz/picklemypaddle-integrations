@@ -81,7 +81,7 @@ import {
 } from '../clubs/clubs.js';
 import { ledgerEntryPage, ledgerPage, parseLedgerQuery, type ExpenseForm } from './ledger-pages.js';
 import { ledgerCsv, payoutsCsv, summaryCsv } from '../ledger/csv.js';
-import { addExpense, DEFAULT_EXPENSE_CATEGORIES, entriesOfYear, financialYearOf, findEntry, LedgerError, ledgerYears, reverseEntry, syncLedger } from '../ledger/ledger.js';
+import { addExpense, DEFAULT_EXPENSE_CATEGORIES, entriesOfYear, financialYearOf, findEntry, LedgerError, ledgerYears, paymentsWithoutFee, reverseEntry, syncLedger } from '../ledger/ledger.js';
 import { checkAgainstStripe, type StripeCheck } from '../ledger/stripe-check.js';
 import { StripeError, type StripeApi } from '../payments/stripe.js';
 
@@ -584,19 +584,21 @@ export function createAdminApp(deps: AdminDeps) {
     const today = sydneyDate(now());
     const query = parseLedgerQuery((name) => c.req.query(name), financialYearOf(today));
     let check: StripeCheck | undefined;
-    let shown = flash;
+    let checkError: string | undefined;
     if (c.req.query('check') === 'stripe' && deps.stripe) {
       try {
         check = await checkAgainstStripe(deps.db, deps.stripe, query.fy);
       } catch (err) {
+        if (!(err instanceof StripeError)) throw err;
         logError('ledger_stripe_check_failed', err);
-        shown = { kind: 'error', text: `Stripe couldn’t be checked${err instanceof StripeError ? ` (${err.code})` : ''}. Nothing was changed: try again.` };
+        checkError = `Stripe couldn’t be checked (${err.code}). Nothing was changed: try again.`;
       }
     }
     const data = {
-      query, years: await ledgerYears(deps.db, today), entries: await entriesOfYear(deps.db, query.fy), categories, today, stripeConfigured: !!deps.stripe, check, form,
+      query, years: await ledgerYears(deps.db, today), entries: await entriesOfYear(deps.db, query.fy), categories, today, stripeConfigured: !!deps.stripe, check, checkError, form,
+      noFee: await paymentsWithoutFee(deps.db, query.fy),
     };
-    return c.html(ledgerPage(ctx(c), data, shown), status);
+    return c.html(ledgerPage(ctx(c), data, flash), status);
   };
 
   app.get('/admin/ledger', (c) => {
@@ -615,7 +617,7 @@ export function createAdminApp(deps: AdminDeps) {
         {
           date: values.date ?? '', supplier: values.supplier ?? '', category: values.category ?? '', description: values.description ?? '',
           amountCents: cents(values.amount), gstCents: gst === '' ? 0 : cents(gst) ?? Number.NaN, method: values.method ?? '',
-          receiptKept: values.receiptKept === 'yes', receiptLocation: values.receiptLocation ?? '',
+          receiptKept: values.receiptKept === 'yes', receiptLocation: values.receiptLocation ?? '', stripeId: values.stripeId ?? '',
         },
         { categories, tax, by: c.get('admin').login, now: now() },
       );
@@ -662,8 +664,9 @@ export function createAdminApp(deps: AdminDeps) {
       try {
         csv = payoutsCsv((await checkAgainstStripe(deps.db, deps.stripe, fy)).payouts);
       } catch (err) {
+        if (!(err instanceof StripeError)) throw err;
         logError('ledger_stripe_check_failed', err);
-        return c.text('Stripe couldn’t be reached. Try again.', 502);
+        return c.text(`Stripe couldn’t be checked (${err.code}). Try again.`, 502);
       }
     } else {
       const entries = await entriesOfYear(deps.db, fy);

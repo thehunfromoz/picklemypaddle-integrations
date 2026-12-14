@@ -195,41 +195,43 @@ export async function syncLedger(db: Db, tax: LedgerTax, now: Date): Promise<num
 
     // A direct order's refunds: each has its credit note, with the amount, GST and day.
     const notes = await q.query<{
-      id: string; number: string; issued_on: string; total_cents: number; gst_cents: number; payment_id: string; payment_intent_id: string | null; order_ref: string | null;
+      id: string; number: string; refunded_on: string; total_cents: number; gst_cents: number; payment_id: string; payment_intent_id: string | null; order_ref: string | null;
     }>(
-      `SELECT n.id, n.number, n.issued_on::text AS issued_on, n.total_cents, n.gst_cents, n.payment_id, p.payment_intent_id, o.reference AS order_ref
+      `SELECT n.id, n.number, COALESCE(n.paid_on, n.issued_on)::text AS refunded_on, n.total_cents, n.gst_cents, n.payment_id, p.payment_intent_id, o.reference AS order_ref
          FROM documents n JOIN payments p ON p.id = n.payment_id LEFT JOIN orders o ON o.id = p.order_id
         WHERE n.kind = 'credit_note' AND p.source <> 'test' AND ${missing('credit_note', 'n.id')} ORDER BY n.id`,
     );
     for (const n of notes.rows) {
       await add({
-        key: `credit_note:${n.id}`, date: n.issued_on, kind: 'refund', category: CATEGORY_DIRECT, method: 'card',
+        key: `credit_note:${n.id}`, date: n.refunded_on, kind: 'refund', category: CATEGORY_DIRECT, method: 'card',
         description: `Refund, order ${n.order_ref ?? '(unknown)'} (${n.number})`, reference: n.order_ref,
         grossCents: neg(Number(n.total_cents)), gstCents: neg(Number(n.gst_cents)), source: n.number,
         stripeRef: n.payment_intent_id, paymentId: String(n.payment_id), by: 'system',
       });
     }
 
-    // Refunds of a payment that never had a receipt (flagged, not applied): no credit note, so take
-    // what Stripe says has been refunded less what is already in the ledger.
+    // Refunds no credit note covers: of a payment flagged and never applied, or made before the
+    // payment was applied. What Stripe says has been refunded, less the credit notes and less what
+    // was booked here before. The credit notes are read from their documents, in the same statement
+    // as the total, so a refund arriving while this runs can't be booked twice.
     const bare = await q.query<{
-      id: string; refunded_cents: number; recorded: number; when: Date; payment_intent_id: string | null; checkout_session_id: string;
-      document_id: string | null; order_ref: string | null; income_gross: number; income_gst: number; reference: string | null;
+      id: string; refunded_cents: number; noted: number; recorded: number; when: Date; payment_intent_id: string | null; checkout_session_id: string;
+      document_id: string | null; problem: string | null; income_gross: number; income_gst: number; reference: string | null;
     }>(
-      `SELECT p.id, p.refunded_cents, COALESCE(p.refunded_at, p.paid_at) AS when, p.payment_intent_id, p.checkout_session_id, p.document_id,
-              COALESCE((SELECT -sum(l.gross_cents) FROM ledger_entries l WHERE l.payment_id = p.id AND l.kind = 'refund' AND l.reverses_id IS NULL), 0)::int AS recorded,
+      `SELECT p.id, p.refunded_cents, COALESCE(p.refunded_at, p.paid_at) AS when, p.payment_intent_id, p.checkout_session_id, p.document_id, p.problem,
+              COALESCE((SELECT sum(n.total_cents) FROM documents n WHERE n.payment_id = p.id AND n.kind = 'credit_note'), 0)::int AS noted,
+              COALESCE((SELECT -sum(l.gross_cents) FROM ledger_entries l WHERE l.payment_id = p.id AND l.source_key LIKE 'refund:%'), 0)::int AS recorded,
               i.gross_cents AS income_gross, i.gst_cents AS income_gst, i.reference
          FROM payments p JOIN ledger_entries i ON i.source_key = 'payment:' || p.id
-        WHERE p.source <> 'test' AND p.refunded_cents > 0 AND NOT (p.document_id IS NOT NULL AND p.problem IS NULL)
-          AND NOT EXISTS (SELECT 1 FROM documents r WHERE r.payment_id = p.id AND r.kind = 'receipt')`,
+        WHERE p.source <> 'test' AND p.refunded_cents > 0 AND NOT (p.document_id IS NOT NULL AND p.problem IS NULL)`,
     );
     for (const p of bare.rows) {
-      const added = Number(p.refunded_cents) - Number(p.recorded);
+      const added = Number(p.refunded_cents) - Number(p.noted) - Number(p.recorded);
       if (added <= 0) continue;
       await add({
         key: `refund:${p.id}:${p.refunded_cents}`, date: sydneyDate(new Date(p.when)), kind: 'refund',
         category: p.document_id !== null ? CATEGORY_CLUB : CATEGORY_DIRECT, method: 'card',
-        description: `Refund of a card payment that wasn’t applied${p.reference ? `, ${p.reference}` : ''}`, reference: p.reference,
+        description: `Refund of a card payment${p.problem ? ' that wasn’t applied' : ''}${p.reference ? `, ${p.reference}` : ''}`, reference: p.reference,
         grossCents: neg(added), gstCents: neg(share(added, Number(p.income_gst), Number(p.income_gross))),
         source: p.payment_intent_id ?? p.checkout_session_id, stripeRef: p.payment_intent_id, paymentId: String(p.id), by: 'system',
       });
@@ -255,6 +257,8 @@ export interface ExpenseInput {
   method: string;
   receiptKept: boolean;
   receiptLocation: string;
+  /** Only to clear a line on the Stripe check (Stripe's own charges): its txn_… id. */
+  stripeId?: string;
 }
 
 const realDate = (s: string) => ISO_DATE_RE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -278,10 +282,12 @@ export async function addExpense(
   if (!Number.isInteger(gst) || gst < 0 || gst > amount) throw new LedgerError('The GST can’t be more than the amount.');
   if (gst > 0 && !registeredOn(input.date, opts.tax)) throw new LedgerError('GST paid is 0 for a date before we are registered for GST.');
   if (input.method !== 'card' && input.method !== 'bank' && input.method !== 'cash') throw new LedgerError('Choose how it was paid.');
+  const stripeId = input.stripeId?.trim() || null;
+  if (stripeId && !/^txn_[A-Za-z0-9_]{1,100}$/.test(stripeId)) throw new LedgerError('The Stripe id starts with txn_: copy it from the Stripe check.');
   const id = await insert(db, {
     key: `manual:${randomUUID()}`, date: input.date, kind: 'expense', category: input.category, description: description || `${input.category}: ${supplier}`,
     reference: null, method: input.method, grossCents: -amount, gstCents: neg(gst), source: 'manual', supplier,
-    receiptKept: input.receiptKept, receiptLocation: location || null, by: opts.by,
+    receiptKept: input.receiptKept, receiptLocation: location || null, stripeRef: stripeId, by: opts.by,
   }, opts.now);
   return id!;
 }
@@ -382,4 +388,10 @@ export function summarise(entries: readonly LedgerEntry[]): SummaryRow[] {
     rows.set(key, row);
   }
   return [...rows.values()].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.category.localeCompare(b.category));
+}
+
+/** Card payments of a year whose Stripe fee isn't known yet, so has no entry. */
+export async function paymentsWithoutFee(q: Queryable, fy: number): Promise<number> {
+  const { rows } = await q.query<{ paid_at: Date }>(`SELECT paid_at FROM payments WHERE fee_cents IS NULL AND source <> 'test'`);
+  return rows.filter((r) => financialYearOf(sydneyDate(new Date(r.paid_at))) === fy).length;
 }

@@ -352,6 +352,96 @@ describe('AC4 and AC7: the check against Stripe', () => {
   });
 });
 
+describe('refunds and fees that arrive late', () => {
+  it('a refund made before the payment was applied still reaches the ledger, once', async () => {
+    await setup();
+    const { statusToken, reference } = (await (await post(t, await orderForm(t))).json()) as { reference: string; statusToken: string };
+    await transitionOrder(deps(), { reference, to: 'accepted', actor: 'admin' });
+    await api('orders/pay', { token: statusToken });
+    stripe.pay([...stripe.sessions.keys()].at(-1)!);
+    const pi = stripe.intentOf([...stripe.sessions.keys()].at(-1)!);
+    stripe.refund(pi, 1000);
+    await pollEvents(t.payments!);
+    await sync();
+    await sync();
+    expect(brief(await entries())).toEqual([['income', 'Direct orders', 7170, 0], ['fee', 'Payment fees', -fee(7170), 0], ['refund', 'Direct orders', -1000, 0]]);
+    stripe.refund(pi, 500);
+    await pollEvents(t.payments!);
+    await sync();
+    expect((await entries()).filter((e) => e.kind === 'refund').map((e) => e.grossCents)).toEqual([-1000, -500]);
+  });
+
+  it('a refund is dated the day Stripe made it, not the day the service heard: the year stays right', async () => {
+    await setup('2027-06-30T01:00:00Z');
+    const direct = await paidOrder();
+    const b = await invoicedBatch(2);
+    t.clock.now = new Date('2027-06-30T13:00:00Z'); // 11 pm on 30 June in Sydney
+    stripe.refund(direct.pi, 1000);
+    t.clock.now = new Date('2027-07-01T01:00:00Z'); // heard the next day
+    await pollEvents(t.payments!);
+    await sync();
+    expect((await entries(2026)).filter((e) => e.kind === 'refund')).toMatchObject([{ date: '2027-06-30', grossCents: -1000 }]);
+    expect((await entries(2027)).filter((e) => e.kind === 'refund')).toEqual([]);
+    expect(b.reference).toBeTruthy();
+  });
+
+  it('the check for one year doesn’t count another year’s refunds', async () => {
+    await setup('2027-06-10T01:00:00Z');
+    const { pi } = await paidOrder();
+    stripe.refund(pi, 1000);
+    await pollEvents(t.payments!);
+    t.clock.now = new Date('2027-07-05T01:00:00Z');
+    stripe.refund(pi, 1000); // never heard of
+    await sync();
+    const check = await checkAgainstStripe(t.db, t.payments!.stripe, 2027);
+    expect(check.missing.map((m) => m.amountCents)).toEqual([-1000]);
+  });
+
+  it('says when the matching entry is in another year', async () => {
+    await setup('2027-06-10T01:00:00Z');
+    await paidOrder();
+    await sync();
+    await t.db.query('ALTER TABLE ledger_entries DISABLE TRIGGER USER');
+    await t.db.query("UPDATE ledger_entries SET entry_date = '2027-07-01' WHERE kind = 'income'");
+    const check = await checkAgainstStripe(t.db, t.payments!.stripe, 2026);
+    expect(check.missing.map((m) => m.what)).toEqual(['payment with no matching income entry in this year (there is one dated in another year)']);
+  });
+
+  it('keeps asking for a fee after a week, and the page says while one is missing', async () => {
+    await setup();
+    stripe.feePending = true;
+    await paidOrder();
+    const admin = await makeAdmin(t);
+    expect(await (await admin.get('/admin/ledger?fy=2026')).text()).toContain('1 card payment in 2026-27 has no Stripe fee yet');
+    t.clock.now = new Date('2026-11-20T01:00:00Z');
+    stripe.feePending = false;
+    await pollEvents(t.payments!);
+    await sync();
+    expect((await entries()).map((e) => e.kind)).toEqual(['income', 'fee']);
+    expect(await (await admin.get('/admin/ledger?fy=2026')).text()).not.toContain('no Stripe fee yet');
+  });
+});
+
+describe('Stripe’s own charges and the GST on fees', () => {
+  it('a charge of Stripe’s own is cleared from the check by an expense with its id', async () => {
+    await setup();
+    stripe.otherBalance('stripe_fee', -150);
+    const check = () => checkAgainstStripe(t.db, t.payments!.stripe, 2026);
+    const [line] = (await check()).missing;
+    await expect(add({ stripeId: 'pi_123' })).rejects.toThrow(/starts with txn_/);
+    await add({ category: 'Payment fees', amountCents: 150, date: '2026-11-02', stripeId: line!.id });
+    expect((await check()).missing).toEqual([]);
+  });
+
+  it('after registration, a fee’s GST is the tax part Stripe reports', async () => {
+    await setup();
+    stripe.feeTax = 11;
+    await paidOrder();
+    await sync({ gstRegisteredFrom: '2026-01-01' });
+    expect((await entries()).find((e) => e.kind === 'fee')!.gstCents).toBe(-11);
+  });
+});
+
 describe('the admin ledger', () => {
   const form = { date: '2026-11-01', supplier: 'Grit Supplies', category: 'Packaging', amount: 'A$24.50', gst: '0', method: 'bank', receiptKept: 'yes' };
 
@@ -401,7 +491,8 @@ describe('the admin ledger', () => {
     expect(await (await admin.get('/admin/ledger/payouts-FY2026-27.csv')).text()).toMatch(/^date,amount,stripe_id,type\r\n2026-11-02,50\.00,txn_/);
     stripe.failNext.push(500);
     page = await (await admin.get('/admin/ledger?fy=2026&check=stripe')).text();
-    expect(page).toContain('Stripe couldn’t be checked');
+    // Next to the button the browser jumps to, with what Stripe said.
+    expect(page.slice(page.indexOf('id="stripe"'))).toMatch(/role="alert"[^>]*>Stripe couldn’t be checked \(http:500:api_error\)/);
   });
 
   it('the service’s jobs write the entries without anyone opening the page', async () => {

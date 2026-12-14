@@ -345,7 +345,7 @@ export async function recordClubRefund(
  */
 export async function recordCardRefund(
   q: Queryable,
-  args: { paymentId: string; documentId: string; paymentIntentId: string | null; totalRefundedCents: number; full: boolean; now: Date },
+  args: { paymentId: string; documentId: string; paymentIntentId: string | null; totalRefundedCents: number; full: boolean; now: Date; movedAt?: Date },
 ): Promise<void> {
   const { rows } = await q.query<{ batch_id: string }>(
     `SELECT b.id AS batch_id FROM documents d JOIN batches b ON b.id = d.batch_id WHERE d.id = $1 AND d.kind = 'invoice' FOR UPDATE OF b`,
@@ -360,7 +360,7 @@ export async function recordCardRefund(
   if (added > 0) {
     await q.query(
       `INSERT INTO club_refunds (document_id, method, amount_cents, refunded_on, reference, payment_id, recorded_at, recorded_by) VALUES ($1, 'card', $2, $3::date, $4, $5, $6, 'stripe')`,
-      [args.documentId, added, sydneyDate(args.now), args.paymentIntentId, args.paymentId, args.now],
+      [args.documentId, added, sydneyDate(args.movedAt ?? args.now), args.paymentIntentId, args.paymentId, args.now],
     );
   }
   const moved = added > 0 ? await reopen(q, args.documentId, batchId, args.now) : null;

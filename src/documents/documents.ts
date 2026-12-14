@@ -514,7 +514,7 @@ export async function issueDocument(q: Queryable, snap: DocumentSnapshot, row: {
  */
 export async function issueCreditNote(
   q: Queryable,
-  args: { paymentId: string; cents: number; full: boolean; seller: Seller; now: Date },
+  args: { paymentId: string; cents: number; full: boolean; seller: Seller; now: Date; movedAt?: Date },
 ): Promise<string | null> {
   const { rows } = await q.query<{ id: string; order_id: string | null; snapshot: string; is_smoke: boolean | null }>(
     `SELECT d.id, d.order_id, d.snapshot, o.is_smoke FROM documents d LEFT JOIN orders o ON o.id = d.order_id
@@ -527,7 +527,7 @@ export async function issueCreditNote(
   const number = await nextNumber(q, 'CN');
   const snap = creditNoteSnapshot(number, issuedOn, JSON.parse(receipt.snapshot) as DocumentSnapshot, args.cents, args.seller);
   const id = await insert(q, snap, {
-    orderId: receipt.order_id, paymentId: args.paymentId, refersTo: String(receipt.id), now: args.now, paid: { on: issuedOn, method: 'card refund' },
+    orderId: receipt.order_id, paymentId: args.paymentId, refersTo: String(receipt.id), now: args.now, paid: { on: sydneyDate(args.movedAt ?? args.now), method: 'card refund' },
   });
   if (receipt.order_id && !receipt.is_smoke) {
     await enqueueOrderEmail(q, receipt.order_id, 'refund_issued', args.now, { documentId: id, refundCents: args.cents, refundFull: args.full });

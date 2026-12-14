@@ -243,7 +243,7 @@ const REFUNDABLE: ReadonlySet<OrderStatus> = new Set(['paid', 'in_queue', 'regri
  * the order moves to Refunded. A flagged payment that was never applied has no receipt, so only
  * the amount is recorded.
  */
-export async function recordRefund(deps: PaymentDeps, charge: Charge): Promise<boolean> {
+export async function recordRefund(deps: PaymentDeps, charge: Charge, refundedAt?: Date): Promise<boolean> {
   if (!charge.payment_intent) return false;
   const now = deps.now();
   return deps.db.tx(async (q) => {
@@ -252,9 +252,16 @@ export async function recordRefund(deps: PaymentDeps, charge: Charge): Promise<b
       [charge.payment_intent],
     );
     const payment = rows[0];
-    if (!payment || Number(payment.refunded_cents) === charge.amount_refunded) return false;
+    if (!payment) return false;
+    // When Stripe made the refund (the event's time): the service may hear of it days later.
+    const movedAt = refundedAt ?? now;
+    if (Number(payment.refunded_cents) === charge.amount_refunded) {
+      // Already counted when the payment was applied, which doesn't say when it was refunded.
+      await q.query('UPDATE payments SET refunded_at = $2 WHERE id = $1 AND refunded_cents > 0 AND refunded_at IS NULL', [payment.id, movedAt]);
+      return false;
+    }
     const before = Number(payment.refunded_cents);
-    await q.query('UPDATE payments SET refunded_cents = $2, refunded_at = $3 WHERE id = $1', [payment.id, charge.amount_refunded, now]);
+    await q.query('UPDATE payments SET refunded_cents = $2, refunded_at = $3 WHERE id = $1', [payment.id, charge.amount_refunded, movedAt]);
     const full = charge.refunded || charge.amount_refunded >= Number(payment.amount_cents);
     if (payment.order_id) {
       await q.query('INSERT INTO order_notes (order_id, at, author, note) VALUES ($1, $2, $3, $4)', [
@@ -268,10 +275,10 @@ export async function recordRefund(deps: PaymentDeps, charge: Charge): Promise<b
     if (payment.document_id && !payment.problem) {
       await recordCardRefund(q, {
         paymentId: String(payment.id), documentId: String(payment.document_id), paymentIntentId: charge.payment_intent,
-        totalRefundedCents: charge.amount_refunded, full, now,
+        totalRefundedCents: charge.amount_refunded, full, now, movedAt,
       });
     }
-    const note = added > 0 ? await issueCreditNote(q, { paymentId: String(payment.id), cents: added, full, seller: deps.seller ?? DEFAULT_SELLER, now }) : null;
+    const note = added > 0 ? await issueCreditNote(q, { paymentId: String(payment.id), cents: added, full, seller: deps.seller ?? DEFAULT_SELLER, now, movedAt }) : null;
     if (note && full && payment.order_id) {
       const { rows: o } = await q.query<{ reference: string; status: OrderStatus }>('SELECT reference, status FROM orders WHERE id = $1', [payment.order_id]);
       if (o[0] && REFUNDABLE.has(o[0].status)) {
@@ -294,7 +301,7 @@ export async function applyEvent(deps: PaymentDeps, event: StripeEvent, source: 
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     outcome = await applySession(deps, event.data.object as CheckoutSession, source);
   } else if (event.type === 'charge.refunded') {
-    outcome = (await recordRefund(deps, event.data.object as Charge)) ? 'refund' : 'refund_unknown';
+    outcome = (await recordRefund(deps, event.data.object as Charge, new Date(event.created * 1000))) ? 'refund' : 'refund_unknown';
   }
   await deps.db.query('INSERT INTO stripe_events (id, type, source, received_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING', [
     event.id, event.type, source, deps.now(),
@@ -399,19 +406,16 @@ export async function pollEvents(deps: PaymentDeps): Promise<{ events: number; a
   return { events: batch.length, applied };
 }
 
-/** How long after a payment to keep asking Stripe for its fee. */
-export const FEE_BACKFILL_DAYS = 7;
-
 /**
  * Stripe may not have made a charge's balance transaction (which carries the fee) when the
  * customer comes straight back from Checkout, so the payment is saved without a fee. Each poll
- * asks again for recent payments still missing one (found 3 Nov 2026 on staging).
+ * asks again for payments still missing one (found 3 Nov 2026 on staging), however old: the
+ * ledger needs every fee (SCRUM-86). A random 20, so ones that keep failing don't block others.
  */
 export async function fillMissingFees(deps: PaymentDeps): Promise<number> {
-  const since = new Date(deps.now().getTime() - FEE_BACKFILL_DAYS * 24 * 60 * 60 * 1000);
   const { rows } = await deps.db.query<{ id: string; payment_intent_id: string }>(
-    'SELECT id, payment_intent_id FROM payments WHERE fee_cents IS NULL AND payment_intent_id IS NOT NULL AND recorded_at > $1 ORDER BY id LIMIT 20',
-    [since],
+    'SELECT id, payment_intent_id FROM payments WHERE fee_cents IS NULL AND payment_intent_id IS NOT NULL AND livemode = $1 ORDER BY random() LIMIT 20',
+    [deps.stripe.livemode],
   );
   let filled = 0;
   for (const p of rows) {

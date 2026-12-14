@@ -854,8 +854,9 @@ already sent to the accountant doesn't change.
   bring it up to date before they are shown. The payment code doesn't know the ledger exists.
 - Every Stripe payment is **income** at the full amount, with Stripe's **fee** as its own entry
   (category "Payment fees"), a payment that was flagged and never applied included. A fee Stripe
-  hasn't worked out yet is added when it has (the poller asks for 7 days). **Refunds** are negative
-  entries. A write-off moves no money, so has no entry.
+  hasn't worked out yet is added when it has (the poller keeps asking, and the page says how many are
+  missing). **Refunds** are negative entries, dated the day Stripe made them, however late the service
+  hears of it (a credit note's "refunded on" date follows). A write-off moves no money, so has no entry.
 - **GST:** 0 before `GST_REGISTERED_FROM`. After it, income and refunds take the share shown on the
   receipt or invoice; a fee takes the tax part Stripe reports (0 if it reports none:
   `[To confirm on staging/production: whether Stripe's balance shows the GST on its fee]`); an
@@ -866,7 +867,9 @@ already sent to the accountant doesn't change.
   the ledger alone. Kept at least 5 years: nothing deletes it. Don't type a customer's details into an
   expense or a reason.
 - **Check against Stripe** (on demand, read only) compares the year's balance transactions with the
-  entries, lists anything without one, and lists **payouts** to the bank, which are not income.
+  same year's entries, lists anything without one, and lists **payouts** to the bank, which are not
+  income. A charge of Stripe's own (not a payment's fee) is cleared by adding it as an expense with its
+  `txn_…` id. `[To confirm on staging: the restricted key can list the balance and expand its charges and refunds]`
 
 ### The files
 

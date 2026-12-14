@@ -68,13 +68,16 @@ export async function checkAgainstStripe(db: Db, stripe: StripeApi, fy: number):
     if (!all.some((t) => t.type === type)) continue;
     for (const t of await listAll(stripe, fy, type)) intents.set(t.id, intentOf(t));
   }
-  // Any date: an entry can be dated a day either side of Stripe's (a refund recorded after midnight).
-  const { rows } = await db.query<{ stripe_ref: string; kind: string; total: number }>(
-    `SELECT e.stripe_ref, e.kind, sum(e.gross_cents)::int AS total FROM ledger_entries e
+  // Matched within the year asked about, so another year's entries can't cover a gap in this one.
+  const { rows } = await db.query<{ stripe_ref: string; kind: string; total: number; in_year: boolean }>(
+    `SELECT e.stripe_ref, e.kind, (e.entry_date BETWEEN $1::date AND $2::date) AS in_year, sum(e.gross_cents)::int AS total FROM ledger_entries e
       WHERE e.stripe_ref IS NOT NULL AND e.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_id = e.id)
-      GROUP BY e.stripe_ref, e.kind`,
+      GROUP BY e.stripe_ref, e.kind, in_year`,
+    [fyFirstDay(fy), fyLastDay(fy)],
   );
-  const have = new Map(rows.map((r) => [`${r.kind} ${r.stripe_ref}`, Number(r.total)]));
+  const have = new Map(rows.filter((r) => r.in_year).map((r) => [`${r.kind} ${r.stripe_ref}`, Number(r.total)]));
+  const elsewhere = new Set(rows.filter((r) => !r.in_year).map((r) => `${r.kind} ${r.stripe_ref}`));
+  const other = (kind: string, ref: string | null) => (ref && elsewhere.has(`${kind} ${ref}`) ? ' in this year (there is one dated in another year)' : '');
   const missing: Unmatched[] = [];
   const payouts: Payout[] = [];
   const refunded = new Map<string, number>();
@@ -87,14 +90,15 @@ export async function checkAgainstStripe(db: Db, stripe: StripeApi, fy: number):
     }
     const pi = intents.get(t.id) ?? null;
     if (CHARGES.includes(t.type)) {
-      if (!pi || have.get(`income ${pi}`) !== t.amount) report('payment with no matching income entry');
-      if (t.fee !== 0 && (!pi || have.get(`fee ${pi}`) !== -t.fee)) report('card fee with no matching entry', -t.fee);
+      if (!pi || have.get(`income ${pi}`) !== t.amount) report(`payment with no matching income entry${other('income', pi)}`);
+      if (t.fee !== 0 && (!pi || have.get(`fee ${pi}`) !== -t.fee)) report(`card fee with no matching entry${other('fee', pi)}`, -t.fee);
     } else if (REFUNDS.includes(t.type)) {
       const soFar = (refunded.get(pi ?? t.id) ?? 0) + t.amount;
       refunded.set(pi ?? t.id, soFar);
-      if (!pi || -(have.get(`refund ${pi}`) ?? 0) < -soFar) report('refund with no matching entry');
-    } else {
-      report('not a payment, refund or payout: check it in Stripe');
+      if (!pi || -(have.get(`refund ${pi}`) ?? 0) < -soFar) report(`refund with no matching entry${other('refund', pi)}`);
+    } else if (have.get(`expense ${t.id}`) !== t.amount) {
+      // Stripe's own charges: cleared by an expense that carries this line's id.
+      report('not a payment, refund or payout: check it in Stripe, and if it is a charge to us, add it as an expense with this Stripe id');
     }
   }
   return { checked: all.length, missing, payouts };

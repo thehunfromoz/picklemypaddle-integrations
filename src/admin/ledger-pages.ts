@@ -49,15 +49,16 @@ function expenseForm(ctx: PageContext, categories: readonly string[], today: str
   <label>How it was paid<select name="method">${(['card', 'bank', 'cash'] as const).map((m) => opt(m, METHOD_LABELS[m], v('method') || 'card'))}</select></label>
   <label class="check"><input type="checkbox" name="receiptKept" value="yes"${v('receiptKept') === 'yes' ? html` checked` : ''}> Tax invoice or receipt kept</label>
   <label>Where it’s kept (optional)<input name="receiptLocation" maxlength="${MAX_LOCATION}" value="${v('receiptLocation')}"></label>
+  <label>Stripe id (only for a charge of Stripe’s own that the Stripe check lists)<input name="stripeId" maxlength="104" value="${v('stripeId')}" placeholder="txn_…"></label>
   <p class="small">Don’t put a customer’s name or details here: the ledger is kept even after a customer is erased.</p>
   <button type="submit">Add expense</button>
 </form></details>`;
 }
 
-function stripeSection(q: LedgerQuery, stripeConfigured: boolean, check?: StripeCheck): Html {
+function stripeSection(q: LedgerQuery, stripeConfigured: boolean, check?: StripeCheck, error?: string): Html {
   if (!stripeConfigured) return html`<h2>Stripe</h2><p>Payments aren’t set up here, so there is nothing to check against.</p>`;
   if (!check) {
-    return html`<h2 id="stripe">Stripe</h2><p>Compare this year with Stripe’s own records and list its transfers to the bank.</p>
+    return html`<h2 id="stripe">Stripe</h2><p>Compare this year with Stripe’s own records and list its transfers to the bank.</p>${error ? html`<p class="flash error" role="alert">${error}</p>` : ''}
 <form method="get" action="/admin/ledger#stripe"><input type="hidden" name="fy" value="${q.fy}"><input type="hidden" name="check" value="stripe"><button type="submit" class="secondary">Check against Stripe</button></form>`;
   }
   return html`<h2 id="stripe">Stripe</h2>
@@ -85,7 +86,9 @@ export function ledgerPage(
     today: string;
     stripeConfigured: boolean;
     check?: StripeCheck;
+    checkError?: string;
     form?: ExpenseForm;
+    noFee: number;
   },
   flash?: Flash,
 ): string {
@@ -107,6 +110,7 @@ export function ledgerPage(
 <p>For the accountant, ${calendarDay(fyFirstDay(q.fy))} to ${calendarDay(fyLastDay(q.fy))}: <a href="/admin/ledger/ledger-FY${label}.csv">ledger-FY${label}.csv</a> (every entry) · <a href="/admin/ledger/summary-FY${label}.csv">summary-FY${label}.csv</a> (totals)</p>
 ${expenseForm(ctx, data.categories, data.today, data.form)}
 <h2>Totals for ${label}</h2>
+${data.noFee > 0 ? html`<p class="flash warn">${data.noFee} card ${data.noFee === 1 ? 'payment' : 'payments'} in ${label} ${data.noFee === 1 ? 'has' : 'have'} no Stripe fee yet, so the totals and files don’t include ${data.noFee === 1 ? 'it' : 'them'}. The service keeps asking Stripe.</p>` : ''}
 ${entries.length === 0
       ? html`<p>Nothing in ${label} yet.</p>`
       : html`<div class="scroll" role="region" aria-label="Totals" tabindex="0"><table data-testid="ledger-totals"><thead><tr><th scope="col">Type</th><th scope="col">Category</th><th scope="col" class="num">Entries</th><th scope="col" class="num">Total</th><th scope="col" class="num">GST</th></tr></thead>
@@ -118,7 +122,7 @@ ${tableBlock({
         pageHref: (n) => `/admin/ledger?fy=${q.fy}&rows=${q.rows}&page=${n}#entries`,
         rows: { action: '/admin/ledger#entries', name: 'rows', value: q.rows, hidden: html`<input type="hidden" name="fy" value="${q.fy}">` },
       })}`}
-${stripeSection(q, data.stripeConfigured, data.check)}`,
+${stripeSection(q, data.stripeConfigured, data.check, data.checkError)}`,
   );
 }
 
