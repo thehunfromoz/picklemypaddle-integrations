@@ -55,7 +55,9 @@ describe('AC1: the real documentation builds', () => {
       expect(g.pages[0]!.slug).toBe('index');
       expect(g.pages.length).toBeGreaterThan(1);
     }
-    expect(real.docs.guide('admin-handbook')!.pages.map((p) => p.slug)).toEqual(['index', 'direct-order', 'troubleshooting']);
+    expect(real.docs.guide('admin-handbook')!.pages.map((p) => p.slug)).toEqual([
+      'index', 'clubs-troubleshooting', 'clubs', 'direct-order', 'hubspot', 'ledger', 'payments', 'privacy', 'routine', 'settings', 'signing-in', 'something-wrong', 'troubleshooting',
+    ]);
   });
 
   it('turns links between pages and guides into admin addresses, and keeps #heading anchors that exist', () => {

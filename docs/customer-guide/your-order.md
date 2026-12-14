@@ -54,7 +54,7 @@ days after your paddle arrives that we'll have it back in the post.
 > **[To confirm: postal address and packing tips].** The email has a space here for the address to
 > post your paddle to, and how to pack it. This is not written yet.
 
-**Your order page says:** *Accepted: payment link sent*, the amount to pay, and a **Pay now** button.
+**Your order page says:** *Accepted: ready to pay*, the amount to pay, and a **Pay now** button.
 
 ![The order page once accepted](images/03-status-accepted.png)
 

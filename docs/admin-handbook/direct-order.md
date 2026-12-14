@@ -4,7 +4,7 @@ A **direct order** is one from an individual who posts their paddle(s) in, as op
 batch. This section follows the usual path from the moment an order arrives to the moment it
 completes. When it goes differently, see [Troubleshooting](troubleshooting.md).
 
-> **Pilot section.** Written from the code (`src/orders/transitions.ts`, the admin routes and the
+> Written from the code (`src/orders/transitions.ts`, the admin routes and the
 > email templates) and checked by running real test orders on staging. Unknown facts are marked
 > **[To confirm: …]**.
 
@@ -96,7 +96,7 @@ customer used a discount code, it shows as a line off the re-grit price. Codes n
 so the total is never A$0.
 
 **Customer view:** the acceptance email (with the price, a **Pay now** button and the turnaround) and the
-page *Accepted: payment link sent*. See customer guide, step 3.
+page *Accepted: ready to pay*. See customer guide, step 3.
 
 > **Gap found: [To confirm: postal address and packing tips].** The acceptance email still has this
 > placeholder where the customer expects the address to post their paddle to. The "payment received"
@@ -184,11 +184,11 @@ So that nothing in the order code is silently missing:
 
 | Left out | Where it is | Why |
 | --- | --- | --- |
-| Club batches, pickups, agreements, club refunds and write-offs | Admin: Open batches, Clubs, Pickups | Club sections (not this pilot) |
-| Discount codes page (create, switch off, notes) | `/admin/codes` | Settings section |
-| Documents list (all receipts, invoices, credit notes) | `/admin/documents` | Payments section |
-| Retention, **Keep it longer**, and erasing a customer on request | `/admin/retention`, `/admin/erase`, the order page's Retention box | Privacy section |
+| Club batches, pickups, agreements, club refunds and write-offs | Admin: Open batches, Clubs, Pickups | [Clubs](clubs.md) and [payments](payments.md) |
+| Discount codes page (create, switch off, notes) | `/admin/codes` | [Settings](settings.md) |
+| Documents list (all receipts, invoices, credit notes) | `/admin/documents` | [Payments](payments.md) |
+| Retention, **Keep it longer**, and erasing a customer on request | `/admin/retention`, `/admin/erase`, the order page's Retention box | [Privacy](privacy.md) |
 | "Email me my links" (customer asks for fresh links) | The customer's page; the "links" email | [Customer guide](../customer-guide/your-order.md) mentions it |
-| HubSpot stages and resync | The CRM sync, `crm-resync` | HubSpot section |
+| HubSpot stages and resync | The CRM sync, `crm-resync` | [HubSpot](hubspot.md) |
 | **Send review reminder now (test)** | Order page, staging only | Test tool; not in production |
-| Who may sign in to the admin | Tailscale | Signing-in section |
+| Who may sign in to the admin | Tailscale | [Signing in](signing-in.md) |
