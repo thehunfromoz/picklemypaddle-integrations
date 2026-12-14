@@ -28,6 +28,8 @@ an email with the club's name.
 A club that asked in person: **☰ Menu → Clubs → Add a club**, then **Add club**. A club added this
 way is Active at once, so it needs its billing details.
 
+**Club view:** an email saying we'll reply within 1 business day with times.
+
 ## 2. Arrange the meeting
 
 1. Open the club. Under **Pipeline**, type the **Meeting date** (time and length are optional).
@@ -40,6 +42,8 @@ Before or at the meeting, open **Edit the club’s details** and fill in the bil
 email, billing address and venue, then click **Save**. **Method** says whether this club's batches
 are picked up or posted: leave **Use the service area’s default** unless you have decided otherwise.
 
+**Club view:** nothing. No email goes out for these moves; arrange the time from your own mailbox.
+
 ## 3. Send the agreement
 
 1. Open the club, then **Edit the club’s details**, and open **Agreement** inside it.
@@ -51,6 +55,8 @@ The club gets the full text, a printable page, and is asked to reply "I agree". 
 To send a newer version to several clubs at once: **☰ Menu → Clubs**, tick the clubs (or **All
 clubs**) and use the **Send agreement … to the ticked clubs** button under the list.
 
+**Club view:** an email with the agreement, a private page to print, and a request to reply "I agree".
+
 ## 4. Record "I agree"
 
 The reply comes to your mailbox; nothing reads it for you.
@@ -61,6 +67,8 @@ The reply comes to your mailbox; nothing reads it for you.
 
 The club becomes **Active** (it needs its billing details first) and is emailed a welcome with its
 private link.
+
+**Club view:** a welcome email with the link to its club page.
 
 ## 5. A pickup request
 
@@ -74,6 +82,9 @@ A local pickup club asks for a visit from its private link. You get an email.
 A warning appears if the club still owes on an invoice more than 5 business days old. It warns only.
 
 To call off a confirmed visit: **Cancel this pickup**, then **Cancel and email the club**.
+
+**Club view:** its contacts are emailed when the request arrives, and again when you accept, reject or
+cancel it.
 
 ## 6. Record the batch
 
@@ -103,6 +114,9 @@ its page). When it arrives:
 Either way the club is emailed the batch number, the count and the date it can expect them back. The
 turnaround can't be changed afterwards.
 
+**Club view:** an email with the batch number, the paddle count, the date to expect them back and the
+club link. For a posted box they are also told when it is announced, and if you reject it.
+
 ## 7. Re-grit, then invoice
 
 1. Open the batch (**☰ Menu → Open batches**) and choose **Re-gritted: invoice the club**.
@@ -119,6 +133,8 @@ turnaround can't be changed afterwards.
 The invoice is emailed to the billing contact. It **can't be edited**: a mistake needs a
 [write-off](payments.md#write-off-part-of-an-invoice).
 
+**Club view:** an email with the invoice and a link to its page, where it can pay by card.
+
 ## 8. Get paid
 
 The club pays **before** the batch goes back.
@@ -127,6 +143,8 @@ The club pays **before** the batch goes back.
 - **PayID or cash:** on the batch page, under **Record a PayID or cash payment**, enter the **Amount
   received**, **Received on**, the method and the bank's reference, then **Record payment**. The
   amount must be the whole sum owing.
+
+**Club view:** no email from us when a payment is recorded; the invoice page shows it as paid.
 
 ## 9. Return the batch
 
@@ -140,6 +158,8 @@ unchanged: return with no invoice**, then **Return, nothing to invoice**.
 **Except** a posted batch with no return label from a club on agreement 0.6 or later: that button is
 not shown. Invoice it with every paddle entered as unchanged, so the club pays the return postage, and
 return it once paid.
+
+**Club view:** an email saying the batch is on its way back (posted) or has been returned.
 
 ## The club's private link
 
