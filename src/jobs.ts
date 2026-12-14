@@ -8,6 +8,7 @@
  *    the one review reminder 10 days after Posted back (SCRUM-80).
  *  - daily: retention (SCRUM-75, src/orders/retention.ts): photos, enquiries and paid orders.
  *  - every 2 minutes, with Stripe set up: the payment events poller (SCRUM-82).
+ *  - every 2 minutes: the ledger's automatic entries (SCRUM-86).
  */
 import type { Db } from './db/db.js';
 import { runAutoTransitions } from './orders/auto.js';
@@ -21,6 +22,7 @@ import { pruneRateLimitEvents } from './orders/abuse.js';
 import { pruneLinkRequestCounts } from './clubs/link.js';
 import type { PhotoStore } from './orders/photos.js';
 import { log, logError } from './log.js';
+import { syncLedger, type LedgerTax } from './ledger/ledger.js';
 import { pollEvents, type PaymentDeps } from './payments/payments.js';
 
 export async function deleteOldSmokeOrders(db: Db, photos: PhotoStore, now: Date): Promise<number> {
@@ -48,7 +50,21 @@ export function startJobs(
   now: () => Date = () => new Date(),
   isProduction = outbox?.settings.isProduction ?? false,
   payments: PaymentDeps | null = null,
+  tax: LedgerTax = { gstRegisteredFrom: null },
 ): () => void {
+  let booking = false;
+  const bookLedger = async () => {
+    if (booking) return;
+    booking = true;
+    try {
+      const written = await syncLedger(db, tax, now());
+      if (written > 0) log('ledger_entries_written', { entries: written });
+    } catch (err) {
+      logError('job_failed', err, { job: 'ledger' });
+    } finally {
+      booking = false;
+    }
+  };
   let polling = false;
   const pollStripe = async () => {
     if (!payments || polling) return;
@@ -139,8 +155,10 @@ export function startJobs(
   void sendEmails();
   void syncCrm();
   void pollStripe();
+  void bookLedger();
   const timers = [
     setInterval(pollStripe, 2 * 60_000),
+    setInterval(bookLedger, 2 * 60_000),
     setInterval(hourly, 60 * 60 * 1000),
     setInterval(daily, 24 * 60 * 60 * 1000),
     setInterval(sendEmails, 10_000),

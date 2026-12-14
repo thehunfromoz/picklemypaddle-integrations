@@ -222,6 +222,15 @@ const schema = z
      * goes back (SCRUM-102); kept available on purpose, because clubs may insist on deferred payment.
      * REVIEW AFTER GOING TO PRODUCTION, once Attila knows how the club negotiations land.
      */
+    /** SCRUM-86: the ledger's expense categories, comma-separated. Unset: the built-in list. */
+    LEDGER_EXPENSE_CATEGORIES: z.preprocess(
+      (v) => {
+        if (typeof v !== 'string') return v;
+        const list = [...new Set(v.split(',').map((c) => c.trim()).filter(Boolean))];
+        return list.length ? list : undefined;
+      },
+      z.array(z.string().max(60, 'each category is up to 60 characters')).optional(),
+    ),
     CLUB_PAYMENT_TERMS_DAYS: z.preprocess(
       (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
       z.coerce.number().int().min(1, 'must be 1 to 90 days').max(90, 'must be 1 to 90 days').default(14),

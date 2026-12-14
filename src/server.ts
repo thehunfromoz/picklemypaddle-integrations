@@ -157,6 +157,9 @@ const admin = createAdminApp({
   seller,
   // SCRUM-85: days a club has to pay.
   clubPaymentTermsDays: config.CLUB_PAYMENT_TERMS_DAYS,
+  // SCRUM-86: the ledger's Stripe check and payouts (read only).
+  stripe: payments?.stripe ?? null,
+  expenseCategories: config.LEDGER_EXPENSE_CATEGORIES,
   // SCRUM-121: the Documentation guides `pnpm build` rendered next to this file (null when run from source).
   docs: loadDocs(fileURLToPath(new URL('./guides/', import.meta.url))),
 });
@@ -167,7 +170,7 @@ const adminHttp = adminServer as unknown as { requestTimeout: number; headersTim
 adminHttp.requestTimeout = 30_000;
 adminHttp.headersTimeout = 15_000;
 
-const stopJobs = startJobs(db, photos, outbox, crm, () => new Date(), config.APP_ENV === 'production', payments);
+const stopJobs = startJobs(db, photos, outbox, crm, () => new Date(), config.APP_ENV === 'production', payments, { gstRegisteredFrom: config.GST_REGISTERED_FROM ?? null });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

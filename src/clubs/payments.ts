@@ -18,7 +18,7 @@ import type { Db, Queryable } from '../db/db.js';
 import { log } from '../log.js';
 import { sydneyDate, ISO_DATE_RE } from '../orders/dates.js';
 import { hashToken, TOKEN_RE } from '../orders/model.js';
-import type { CheckoutSession, FormValue } from '../payments/stripe.js';
+import { feeTaxCents, type CheckoutSession, type FormValue } from '../payments/stripe.js';
 import { PaymentError, SESSION_MINUTES, type ApplyOutcome, type PaymentDeps, type PaymentSource } from '../payments/payments.js';
 import { CLUB_LINK_DAYS } from '../documents/documents.js';
 import { enqueueBatchEmail } from '../email/outbox.js';
@@ -345,7 +345,7 @@ export async function recordClubRefund(
  */
 export async function recordCardRefund(
   q: Queryable,
-  args: { paymentId: string; documentId: string; paymentIntentId: string | null; totalRefundedCents: number; full: boolean; now: Date },
+  args: { paymentId: string; documentId: string; paymentIntentId: string | null; totalRefundedCents: number; full: boolean; now: Date; movedAt?: Date },
 ): Promise<void> {
   const { rows } = await q.query<{ batch_id: string }>(
     `SELECT b.id AS batch_id FROM documents d JOIN batches b ON b.id = d.batch_id WHERE d.id = $1 AND d.kind = 'invoice' FOR UPDATE OF b`,
@@ -360,7 +360,7 @@ export async function recordCardRefund(
   if (added > 0) {
     await q.query(
       `INSERT INTO club_refunds (document_id, method, amount_cents, refunded_on, reference, payment_id, recorded_at, recorded_by) VALUES ($1, 'card', $2, $3::date, $4, $5, $6, 'stripe')`,
-      [args.documentId, added, sydneyDate(args.now), args.paymentIntentId, args.paymentId, args.now],
+      [args.documentId, added, sydneyDate(args.movedAt ?? args.now), args.paymentIntentId, args.paymentId, args.now],
     );
   }
   const moved = added > 0 ? await reopen(q, args.documentId, batchId, args.now) : null;
@@ -476,9 +476,9 @@ export async function applyClubSession(deps: PaymentDeps, session: CheckoutSessi
     const balance = b ? (await invoiceBalance(q, documentId)).balanceCents : 0;
     const problem = !b ? 'invoice_missing' : session.currency !== 'aud' ? 'amount_mismatch' : balance <= 0 ? 'invoice_paid' : amount !== balance ? 'amount_mismatch' : null;
     const { rows: inserted } = await q.query<{ id: string }>(
-      `INSERT INTO payments (document_id, checkout_session_id, payment_intent_id, amount_cents, currency, fee_cents, paid_at, recorded_at, source, livemode, problem, refunded_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (checkout_session_id) DO NOTHING RETURNING id`,
-      [b ? documentId : null, session.id, pi.id, amount, session.currency ?? '', charge?.balance_transaction?.fee ?? null, paidAt, now, source, session.livemode, problem, charge?.amount_refunded ?? 0],
+      `INSERT INTO payments (document_id, checkout_session_id, payment_intent_id, amount_cents, currency, fee_cents, paid_at, recorded_at, source, livemode, problem, refunded_cents, fee_gst_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (checkout_session_id) DO NOTHING RETURNING id`,
+      [b ? documentId : null, session.id, pi.id, amount, session.currency ?? '', charge?.balance_transaction?.fee ?? null, paidAt, now, source, session.livemode, problem, charge?.amount_refunded ?? 0, feeTaxCents(charge?.balance_transaction)],
     );
     if (inserted.length === 0) return 'already';
     if (problem) {
