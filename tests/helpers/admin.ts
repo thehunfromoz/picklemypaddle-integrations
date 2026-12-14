@@ -3,7 +3,7 @@ import { findClub } from '../../src/clubs/clubs.js';
 import { detailsFormOf, type DetailsForm } from '../../src/clubs/details.js';
 import type { Queryable } from '../../src/db/db.js';
 import type { Context } from 'hono';
-import { createAdminApp } from '../../src/admin/app.js';
+import { createAdminApp, type AdminDeps } from '../../src/admin/app.js';
 import { csrfToken } from '../../src/admin/guard.js';
 import { serviceSecret, TrustedProxies } from '../../src/orders/abuse.js';
 import type { DocsSource } from '../../src/docs/source.js';
@@ -26,7 +26,7 @@ export interface TestAdmin {
 
 export async function makeAdmin(
   t: TestApp,
-  opts: { isProduction?: boolean; logins?: string[] | undefined; trusted?: string[]; paymentsConfigured?: boolean; emailAllowList?: string[]; docs?: DocsSource | null } = {},
+  opts: { isProduction?: boolean; logins?: string[] | undefined; trusted?: string[]; paymentsConfigured?: boolean; emailAllowList?: string[]; docs?: DocsSource | null; stripe?: AdminDeps['stripe']; tax?: AdminDeps['tax']; expenseCategories?: string[] } = {},
 ): Promise<TestAdmin> {
   const csrfKey = await serviceSecret(t.db, 'admin-csrf-key');
   const peer = { address: '127.0.0.1' };
@@ -41,6 +41,9 @@ export async function makeAdmin(
     peer: (_c: Context) => peer.address,
     paymentsConfigured: opts.paymentsConfigured ?? false,
     docs: opts.docs ?? null,
+    stripe: opts.stripe ?? null,
+    tax: opts.tax,
+    expenseCategories: opts.expenseCategories,
     // Stands in for EMAIL_ALLOWLIST: the addresses these tests use for clubs.
     emailAllowList: opts.emailAllowList ?? ['jo@test.picklemypaddle.com'],
   });

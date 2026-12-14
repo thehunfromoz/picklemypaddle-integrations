@@ -353,7 +353,7 @@ test('the ☰ menu opens to every section; "All clubs" ticks and clears the club
   const menu = page.locator('header.bar details.menu');
   await expect(menu.getByRole('link', { name: 'Clubs' })).toBeHidden();
   await summary(page, '☰ Menu').click();
-  for (const label of ['Orders', 'Open batches', 'Clubs', 'Discount codes', 'Documents', 'Retention']) {
+  for (const label of ['Orders', 'Open batches', 'Clubs', 'Discount codes', 'Documents', 'Ledger', 'Retention']) {
     await expect(menu.getByRole('link', { name: label, exact: true })).toBeVisible();
   }
   await menu.getByRole('link', { name: 'Clubs', exact: true }).click();
@@ -625,4 +625,43 @@ test('the ☰ menu opens Documentation: guides, pages and images load, and nothi
   // Wide tables scroll inside themselves, not the page (phone-sized screens).
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+// SCRUM-86: the ledger for the accountant.
+test('the ledger: add an expense, check against Stripe, download the files, reverse it', async ({ page }, testInfo) => {
+  const supplier = `E2E Grit ${testInfo.project.name}`;
+  await page.goto('/admin/orders');
+  await page.getByText('☰ Menu').click();
+  await page.getByRole('link', { name: 'Ledger', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ledger', level: 1 })).toBeVisible();
+  await page.getByText('Add an expense').click();
+  await page.getByLabel('Supplier', { exact: true }).fill(supplier);
+  await page.getByLabel('Category').selectOption('Packaging');
+  await page.getByLabel('Amount paid, A$').fill('24.50');
+  await page.getByLabel('Tax invoice or receipt kept').check();
+  await axe(page);
+  await page.getByRole('button', { name: 'Add expense' }).click();
+  await expect(page.getByRole('status')).toContainText('Expense added.');
+  await expect(page.getByTestId('ledger')).toContainText(supplier);
+  await expect(page.getByTestId('ledger-totals')).toContainText('Packaging');
+  await axe(page);
+  // The wide tables scroll in their boxes; the page doesn't.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+  await page.getByRole('button', { name: 'Check against Stripe' }).click();
+  await expect(page.getByRole('heading', { name: 'Transfers to the bank' })).toBeVisible();
+
+  for (const name of ['ledger', 'summary']) {
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: new RegExp(`^${name}-FY\\d{4}-\\d{2}\\.csv$`) }).click();
+    expect((await download).suggestedFilename()).toMatch(new RegExp(`^${name}-FY`));
+  }
+
+  await page.getByRole('row', { name: new RegExp(supplier) }).getByRole('link').click();
+  await page.getByText('Reverse this entry').click();
+  await page.getByLabel('Reason').fill('Entered twice');
+  await axe(page);
+  await page.getByRole('button', { name: /^Reverse entry/ }).click();
+  await expect(page.getByRole('status')).toContainText('Entry reversed.');
+  await expect(page.getByRole('definition').filter({ hasText: 'Entered twice' })).toBeVisible();
 });

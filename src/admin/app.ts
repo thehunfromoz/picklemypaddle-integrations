@@ -25,6 +25,9 @@
  *   GET  /admin/batches/:ref · POST …/return · POST …/cancel · POST …/notes   one batch: return and invoice, cancel, notes
  *   GET  /admin/photos/:id                   a paddle photo (authorised, never cached)
  *   GET  /admin/docs · /admin/docs/:guide · /admin/docs/:guide/:page · /admin/docs/:guide/images/:file   the Documentation guides (SCRUM-121)
+ *   GET  /admin/ledger · POST /admin/ledger/expenses   the ledger for the accountant: a financial year, add an expense (SCRUM-86)
+ *   GET  /admin/ledger/entries/:id · POST …/reverse   one entry; reverse it with a reason
+ *   GET  /admin/ledger/{ledger,summary,payouts}-FY2026-27.csv   the files for the accountant
  *   GET  /admin/admin.css
  */
 import type { TaxSettings } from '../pricing/terms.js';
@@ -76,6 +79,11 @@ import {
   batchEmails, cancelBatch, clubCrmSync, ClubError, createBatch, createClub, findBatch, findClub, invoiceBatch, listBatches, listClubs, returnBatch, returnPostageFacts, setBatchNote, setReturnLabel, setClubActive, validateClub,
   type Club, type ClubInput,
 } from '../clubs/clubs.js';
+import { ledgerEntryPage, ledgerPage, parseLedgerQuery, type ExpenseForm } from './ledger-pages.js';
+import { ledgerCsv, payoutsCsv, summaryCsv } from '../ledger/csv.js';
+import { addExpense, DEFAULT_EXPENSE_CATEGORIES, entriesOfYear, financialYearOf, findEntry, LedgerError, ledgerYears, reverseEntry, syncLedger } from '../ledger/ledger.js';
+import { checkAgainstStripe, type StripeCheck } from '../ledger/stripe-check.js';
+import { StripeError, type StripeApi } from '../payments/stripe.js';
 
 export interface AdminDeps {
   db: Db;
@@ -104,6 +112,10 @@ export interface AdminDeps {
   clubPaymentTermsDays?: number;
   /** SCRUM-121: the rendered documentation guides (src/docs). Null or unset when they weren't built into this copy. */
   docs?: DocsSource | null;
+  /** SCRUM-86: read only, for the ledger's check and payouts. Null without a key. */
+  stripe?: StripeApi | null;
+  /** SCRUM-86: LEDGER_EXPENSE_CATEGORIES. Default: the ticket's list. */
+  expenseCategories?: readonly string[];
 }
 
 type Env = { Variables: { admin: AdminIdentity } };
@@ -120,6 +132,8 @@ export const ADMIN_CSP =
 
 /** Status flash messages carried across the redirect after a POST (fixed texts only). */
 const DONE: Record<string, string> = {
+  expense: 'Expense added.',
+  reversed: 'Entry reversed.',
   moved: 'Done. The order has moved on.',
   note: 'Note saved.',
   retry: 'Queued again; it will be sent within a minute.',
@@ -558,6 +572,106 @@ export function createAdminApp(deps: AdminDeps) {
       return c.html(codePage(ctx(c), code, await usesOf(deps.db, code.id), sydneyDate(now()), { kind: 'error', text: err.message }), 400);
     }
     return c.redirect(`/admin/codes/${c.req.param('id')}?done=noted`, 303);
+  });
+
+  // ── Ledger (SCRUM-86) ─────────────────────────────────────────────────────
+  const categories = deps.expenseCategories ?? DEFAULT_EXPENSE_CATEGORIES;
+  /** Brought up to date before anything reads it (the job does it too). */
+  const sync = () => syncLedger(deps.db, tax, now());
+
+  const showLedger = async (c: Context<Env>, flash?: Flash, status: 200 | 400 = 200, form?: ExpenseForm) => {
+    await sync();
+    const today = sydneyDate(now());
+    const query = parseLedgerQuery((name) => c.req.query(name), financialYearOf(today));
+    let check: StripeCheck | undefined;
+    let shown = flash;
+    if (c.req.query('check') === 'stripe' && deps.stripe) {
+      try {
+        check = await checkAgainstStripe(deps.db, deps.stripe, query.fy);
+      } catch (err) {
+        logError('ledger_stripe_check_failed', err);
+        shown = { kind: 'error', text: `Stripe couldn’t be checked${err instanceof StripeError ? ` (${err.code})` : ''}. Nothing was changed: try again.` };
+      }
+    }
+    const data = {
+      query, years: await ledgerYears(deps.db, today), entries: await entriesOfYear(deps.db, query.fy), categories, today, stripeConfigured: !!deps.stripe, check, form,
+    };
+    return c.html(ledgerPage(ctx(c), data, shown), status);
+  };
+
+  app.get('/admin/ledger', (c) => {
+    const done = DONE[c.req.query('done') ?? ''];
+    return showLedger(c, done ? { kind: 'done', text: done } : undefined);
+  });
+
+  app.post('/admin/ledger/expenses', async (c) => {
+    const body = await c.req.parseBody();
+    const values = Object.fromEntries(Object.entries(body).filter((e): e is [string, string] => typeof e[1] === 'string' && e[0] !== '_csrf'));
+    const cents = (v: string | undefined) => parseAmount((v ?? '').trim().replace(/^A?\$/, ''));
+    const gst = (values.gst ?? '').trim();
+    try {
+      await addExpense(
+        deps.db,
+        {
+          date: values.date ?? '', supplier: values.supplier ?? '', category: values.category ?? '', description: values.description ?? '',
+          amountCents: cents(values.amount), gstCents: gst === '' ? 0 : cents(gst) ?? Number.NaN, method: values.method ?? '',
+          receiptKept: values.receiptKept === 'yes', receiptLocation: values.receiptLocation ?? '',
+        },
+        { categories, tax, by: c.get('admin').login, now: now() },
+      );
+    } catch (err) {
+      if (!(err instanceof LedgerError)) throw err;
+      return showLedger(c, { kind: 'error', text: err.message }, 400, { values });
+    }
+    log('admin_ledger_expense_added');
+    return c.redirect(`/admin/ledger?fy=${financialYearOf(values.date!)}&done=expense`, 303);
+  });
+
+  app.get('/admin/ledger/entries/:id', async (c) => {
+    await sync();
+    const e = await findEntry(deps.db, c.req.param('id'));
+    if (!e) return c.html(notFoundPage(ctx(c), 'No such ledger entry.'), 404);
+    const done = DONE[c.req.query('done') ?? ''];
+    return c.html(ledgerEntryPage(ctx(c), e, financialYearOf(e.date), done ? { kind: 'done', text: done } : undefined));
+  });
+
+  app.post('/admin/ledger/entries/:id/reverse', async (c) => {
+    const id = c.req.param('id');
+    const reason = field(await c.req.parseBody(), 'reason') ?? '';
+    let made: string;
+    try {
+      made = await reverseEntry(deps.db, { id, reason, by: c.get('admin').login, now: now() });
+    } catch (err) {
+      if (!(err instanceof LedgerError)) throw err;
+      const e = await findEntry(deps.db, id);
+      if (!e) return c.html(notFoundPage(ctx(c), 'No such ledger entry.'), 404);
+      return c.html(ledgerEntryPage(ctx(c), e, financialYearOf(e.date), { kind: 'error', text: err.message }), 400);
+    }
+    log('admin_ledger_entry_reversed');
+    return c.redirect(`/admin/ledger/entries/${made}?done=reversed`, 303);
+  });
+
+  app.get('/admin/ledger/:file', async (c) => {
+    const m = /^(ledger|summary|payouts)-FY(20\d\d)-(\d\d)\.csv$/.exec(c.req.param('file'));
+    const fy = m ? Number(m[2]) : 0;
+    if (!m || Number(m[3]) !== (fy + 1) % 100) return c.html(notFoundPage(ctx(c), 'No such file.'), 404);
+    await sync();
+    let csv: string;
+    if (m[1] === 'payouts') {
+      if (!deps.stripe) return c.html(notFoundPage(ctx(c), 'Payments aren’t set up here.'), 404);
+      try {
+        csv = payoutsCsv((await checkAgainstStripe(deps.db, deps.stripe, fy)).payouts);
+      } catch (err) {
+        logError('ledger_stripe_check_failed', err);
+        return c.text('Stripe couldn’t be reached. Try again.', 502);
+      }
+    } else {
+      const entries = await entriesOfYear(deps.db, fy);
+      csv = m[1] === 'ledger' ? ledgerCsv(entries) : summaryCsv(fy, entries, tax);
+    }
+    c.header('Content-Type', 'text/csv; charset=utf-8');
+    c.header('Content-Disposition', `attachment; filename="${m[0]}"`);
+    return c.body(csv);
   });
 
   // ── Clubs and batches (SCRUM-85) ──────────────────────────────────────────

@@ -93,6 +93,8 @@ const guidesDir = path.join(await mkdtemp(path.join(tmpdir(), 'pmp-e2e-docs-')),
 await buildDocs(path.resolve('docs'), guidesDir);
 
 const admin = createAdminApp({
+  // SCRUM-86: the ledger's Stripe check, against the fake.
+  stripe: t.payments!.stripe,
   db: t.db,
   photos: t.photos,
   isProduction: false,

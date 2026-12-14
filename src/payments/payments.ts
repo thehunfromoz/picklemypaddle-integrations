@@ -21,7 +21,7 @@ import { TransitionError, transitionWith } from '../orders/transitions.js';
 import { enqueueBatchEmail, enqueueOrderEmail } from '../email/outbox.js';
 import type { OrderStatus } from '../orders/model.js';
 import { DEFAULT_SELLER, issueCreditNote, issueReceipt, type Seller } from '../documents/documents.js';
-import type { Charge, CheckoutSession, FormValue, StripeApi, StripeEvent } from './stripe.js';
+import { feeTaxCents, type Charge, type CheckoutSession, type FormValue, type StripeApi, type StripeEvent } from './stripe.js';
 import { applyClubSession, CLUB_SESSION_PREFIX, recordCardRefund } from '../clubs/payments.js';
 
 export interface PaymentDeps {
@@ -199,11 +199,11 @@ export async function applySession(deps: PaymentDeps, session: CheckoutSession, 
           : null;
     const { rows: inserted } = await q.query<{ id: string }>(
       `INSERT INTO payments (order_id, checkout_session_id, payment_intent_id, amount_cents, currency, fee_cents, paid_at,
-                             recorded_at, source, livemode, problem, refunded_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                             recorded_at, source, livemode, problem, refunded_cents, fee_gst_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT (checkout_session_id) DO NOTHING RETURNING id`,
       [order ? order.id : null, session.id, pi.id, amount, session.currency ?? '', fee, paidAt, now, source, session.livemode, problem,
-        charge?.amount_refunded ?? 0],
+        charge?.amount_refunded ?? 0, feeTaxCents(charge?.balance_transaction)],
     );
     if (inserted.length === 0) return 'already';
     if (problem) {
@@ -416,9 +416,10 @@ export async function fillMissingFees(deps: PaymentDeps): Promise<number> {
   let filled = 0;
   for (const p of rows) {
     try {
-      const fee = (await deps.stripe.getPaymentIntent(p.payment_intent_id)).latest_charge?.balance_transaction?.fee;
+      const bt = (await deps.stripe.getPaymentIntent(p.payment_intent_id)).latest_charge?.balance_transaction;
+      const fee = bt?.fee;
       if (typeof fee === 'number') {
-        await deps.db.query('UPDATE payments SET fee_cents = $2 WHERE id = $1 AND fee_cents IS NULL', [p.id, fee]);
+        await deps.db.query('UPDATE payments SET fee_cents = $2, fee_gst_cents = $3 WHERE id = $1 AND fee_cents IS NULL', [p.id, fee, feeTaxCents(bt)]);
         filled++;
       }
     } catch {

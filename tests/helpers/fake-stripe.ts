@@ -17,6 +17,10 @@ export interface FakeStripe {
   failNext: number[];
   /** Fee Stripe takes on a charge. */
   feeFor(amount: number): number;
+  /** A transfer to the bank, as Stripe's balance records it (a negative amount). */
+  payout(amount: number): void;
+  /** Any other balance line (a dispute, a fee), for the ledger's check. */
+  otherBalance(type: string, amount: number): void;
   /** While true, charges have no balance transaction yet (as right after Checkout, sometimes). */
   feePending: boolean;
 }
@@ -27,6 +31,10 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
   const nowS = () => Math.floor((opts.clock?.now ?? new Date()).getTime() / 1000);
   const intents = new Map<string, { id: string; amount: number; created: number; charge: { id: string; created: number; amount_refunded: number; fee: number } }>();
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  // Stripe's balance: one line per charge, refund and payout (SCRUM-86).
+  const balance: { id: string; type: string; amount: number; fee: number; created: number; source: string; intent: string | null }[] = [];
+  const line = (type: string, amount: number, fee: number, intent: string | null, sourcePrefix: string) =>
+    balance.push({ id: id('txn'), type, amount, fee, created: nowS(), source: id(sourcePrefix), intent });
   const notFound = () => json(404, { error: { type: 'invalid_request_error', code: 'resource_missing', message: 'No such object' } });
 
   const fs: FakeStripe = {
@@ -37,12 +45,15 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
     failNext: [],
     feePending: false,
     feeFor: (amount) => Math.round(amount * 0.0165) + 30,
+    payout: undefined as unknown as FakeStripe['payout'],
+    otherBalance: undefined as unknown as FakeStripe['otherBalance'],
     pay(sessionId, o = {}) {
       const s = fs.sessions.get(sessionId);
       if (!s) throw new Error(`no session ${sessionId}`);
       const amount = o.amount ?? s.amount_total ?? 0;
       const pi = { id: id('pi'), amount, created: nowS(), charge: { id: id('ch'), created: nowS(), amount_refunded: 0, fee: fs.feeFor(amount) } };
       intents.set(pi.id, pi);
+      line('charge', amount, pi.charge.fee, pi.id, 'ch');
       Object.assign(s, { status: 'complete', payment_status: 'paid', payment_intent: pi.id, amount_total: amount, url: null });
       const { params: _p, ...session } = s;
       const event: StripeEvent = { id: id('evt'), type: 'checkout.session.completed', created: nowS(), livemode: !!opts.livemode, data: { object: { ...session } } };
@@ -53,6 +64,7 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
       const pi = intents.get(piId);
       if (!pi) throw new Error(`no payment intent ${piId}`);
       pi.charge.amount_refunded += amount;
+      line('refund', -amount, 0, pi.id, 're');
       const event: StripeEvent = {
         id: id('evt'), type: 'charge.refunded', created: nowS(), livemode: !!opts.livemode,
         data: { object: { id: pi.charge.id, object: 'charge', payment_intent: pi.id, amount: pi.amount, amount_refunded: pi.charge.amount_refunded, refunded: pi.charge.amount_refunded >= pi.amount, livemode: !!opts.livemode } },
@@ -61,6 +73,9 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
       return event;
     },
   };
+
+  fs.payout = (amount) => void line('payout', -amount, 0, null, 'po');
+  fs.otherBalance = (type, amount) => void line(type, amount, 0, null, 'src');
 
   fs.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -112,6 +127,23 @@ export function fakeStripe(opts: { livemode?: boolean; clock?: { now: Date } } =
         id: pi.id, amount_received: pi.amount, currency: 'aud', created: pi.created,
         latest_charge: { id: pi.charge.id, created: pi.charge.created, amount_refunded: pi.charge.amount_refunded,
           balance_transaction: fs.feePending ? null : expanded ? { id: id('txn'), fee: pi.charge.fee } : 'txn_unexpanded' },
+      });
+    }
+    if (method === 'GET' && url.pathname === '/v1/balance_transactions') {
+      const gte = Number(url.searchParams.get('created[gte]') ?? 0);
+      const lt = Number(url.searchParams.get('created[lt]') ?? Number.MAX_SAFE_INTEGER);
+      const type = url.searchParams.get('type');
+      const expand = url.searchParams.getAll('expand[]').includes('data.source');
+      let list = balance.filter((t) => t.created >= gte && t.created < lt && (!type || t.type === type)).reverse();
+      const after = url.searchParams.get('starting_after');
+      if (after) {
+        const i = list.findIndex((t) => t.id === after);
+        list = i < 0 ? [] : list.slice(i + 1);
+      }
+      const limit = Number(url.searchParams.get('limit') ?? 10);
+      return json(200, {
+        data: list.slice(0, limit).map(({ intent, source, ...t }) => ({ ...t, source: expand ? { id: source, payment_intent: intent } : source })),
+        has_more: list.length > limit,
       });
     }
     if (method === 'GET' && url.pathname === '/v1/events') {

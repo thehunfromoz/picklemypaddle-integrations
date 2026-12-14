@@ -841,6 +841,61 @@ members' details, so only the club's name and billing details are held here.
   makes them; run it, then a resync, after deploying). The admin page shows them only in the log's
   Lead received entry.
 
+## The ledger for the accountant (SCRUM-86, decided 14 Dec 2026)
+
+Admin → **Ledger** (`/admin/ledger`). Cash basis: an entry is dated the Sydney day the money moved, and
+a financial year runs 1 July to 30 June. Entries are never edited or deleted (a database trigger);
+a mistake is **reversed** by the exact opposite, dated the day you reverse it, with a reason, so a year
+already sent to the accountant doesn't change.
+
+- **Automatic entries** (`src/ledger/ledger.ts`) are derived from the payments, club payments and
+  refunds, and credit notes the service already keeps, each under its own key, so each is written once
+  and anything from before the ledger is filled in. A job runs every 2 minutes, and the page and files
+  bring it up to date before they are shown. The payment code doesn't know the ledger exists.
+- Every Stripe payment is **income** at the full amount, with Stripe's **fee** as its own entry
+  (category "Payment fees"), a payment that was flagged and never applied included. A fee Stripe
+  hasn't worked out yet is added when it has (the poller asks for 7 days). **Refunds** are negative
+  entries. A write-off moves no money, so has no entry.
+- **GST:** 0 before `GST_REGISTERED_FROM`. After it, income and refunds take the share shown on the
+  receipt or invoice; a fee takes the tax part Stripe reports (0 if it reports none:
+  `[To confirm on staging/production: whether Stripe's balance shows the GST on its fee]`); an
+  expense takes what you type from the supplier's tax invoice.
+- **Expenses** are typed in admin. Categories: `LEDGER_EXPENSE_CATEGORIES` (comma-separated); unset,
+  the list in `DEFAULT_EXPENSE_CATEGORIES`.
+- **No customer details:** an order's reference or a club's name only, so erasure and retention leave
+  the ledger alone. Kept at least 5 years: nothing deletes it. Don't type a customer's details into an
+  expense or a reason.
+- **Check against Stripe** (on demand, read only) compares the year's balance transactions with the
+  entries, lists anything without one, and lists **payouts** to the bank, which are not income.
+
+### The files
+
+Amounts are dollars with two decimals; money out is negative; `net` is `total` less `gst`. Text that a
+spreadsheet would run as a formula starts with an apostrophe.
+
+`ledger-FY2026-27.csv`, every entry, oldest first:
+
+| Column | What it is |
+| --- | --- |
+| `entry` | The entry's number |
+| `date` | The day the money moved (YYYY-MM-DD, Sydney) |
+| `type` | `income`, `refund`, `fee` or `expense` |
+| `category` | Direct orders, Club batches, Payment fees, or the expense category |
+| `description` | What it was |
+| `reference` | Order or club batch reference (blank for expenses) |
+| `method` | Card, PayID / bank, or Cash |
+| `total`, `gst`, `net` | Including GST, the GST, and excluding it |
+| `source` | The Stripe id, document number, or `manual` |
+| `supplier`, `receipt_kept`, `receipt_location` | Expenses only |
+| `entered_by` | `system`, or who typed it |
+| `reverses_entry`, `reason` | On a reversal: the entry it cancels, and why |
+
+`summary-FY2026-27.csv`: `financial_year, type, category, entries, total, gst, net`, one row for each
+type and category, an `All` row for each type and for the year, and once registered `gst_collected`
+(on income less refunds) and `gst_paid` (on expenses and fees) in the `gst` column.
+
+`payouts-FY2026-27.csv` (from the Stripe check): `date, amount, stripe_id, type`.
+
 ## Database (SCRUM-64)
 
 PostgreSQL 18, one server per app, never shared. `DATABASE_URL` is required and secret. Versioned

@@ -1008,6 +1008,45 @@ export const MIGRATIONS: readonly Migration[] = [
          AND a.accepted_by IS NOT NULL AND NOT (l.details ? 'acceptedBy');
     `,
   },
+  {
+    version: 35,
+    name: 'ledger',
+    sql: `
+      -- SCRUM-86: the ledger for the accountant. No foreign key to orders, payments or clubs: it
+      -- outlives erasure and retention, and holds an order reference or club name only.
+      ALTER TABLE payments ADD COLUMN fee_gst_cents integer;
+      CREATE TABLE ledger_entries (
+        id               bigserial PRIMARY KEY,
+        source_key       text NOT NULL UNIQUE,
+        entry_date       date NOT NULL,
+        kind             text NOT NULL CHECK (kind IN ('income', 'refund', 'expense', 'fee')),
+        category         text NOT NULL,
+        description      text NOT NULL,
+        reference        text,
+        method           text NOT NULL CHECK (method IN ('card', 'bank', 'cash')),
+        gross_cents      integer NOT NULL,
+        gst_cents        integer NOT NULL,
+        source           text NOT NULL,
+        stripe_ref       text,
+        payment_id       bigint,
+        supplier         text,
+        receipt_kept     boolean,
+        receipt_location text,
+        reverses_id      bigint UNIQUE REFERENCES ledger_entries (id),
+        reason           text,
+        entered_by       text NOT NULL,
+        recorded_at      timestamptz NOT NULL,
+        CHECK ((reverses_id IS NULL) = (reason IS NULL))
+      );
+      CREATE INDEX ledger_entries_date_idx ON ledger_entries (entry_date, id);
+      CREATE INDEX ledger_entries_payment_idx ON ledger_entries (payment_id);
+      CREATE FUNCTION ledger_entries_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'ledger entries are never edited or deleted: reverse them';
+      END $$;
+      CREATE TRIGGER ledger_entries_frozen BEFORE UPDATE OR DELETE ON ledger_entries FOR EACH ROW EXECUTE FUNCTION ledger_entries_frozen();
+    `,
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

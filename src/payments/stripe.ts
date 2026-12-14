@@ -49,8 +49,23 @@ export interface PaymentIntent {
     id: string;
     created: number;
     amount_refunded: number;
-    balance_transaction: null | { id: string; fee: number };
+    balance_transaction: null | { id: string; fee: number; fee_details?: { type: string; amount: number }[] };
   };
+}
+
+/** The GST (or other tax) part of Stripe's fee, or null when Stripe doesn't say (SCRUM-86). */
+export function feeTaxCents(bt: { fee_details?: { type: string; amount: number }[] } | null | undefined): number | null {
+  return bt?.fee_details ? bt.fee_details.filter((d) => d.type === 'tax').reduce((sum, d) => sum + d.amount, 0) : null;
+}
+
+/** A line of Stripe's balance (SCRUM-86's check). `source` is an object only when expanded. */
+export interface BalanceTransaction {
+  id: string;
+  type: string;
+  amount: number;
+  fee: number;
+  created: number;
+  source: string | { id: string; payment_intent?: string | null } | null;
 }
 
 export interface Charge {
@@ -103,6 +118,8 @@ export interface StripeApi {
   /** With latest_charge.balance_transaction expanded, for the fee. */
   getPaymentIntent(id: string): Promise<PaymentIntent>;
   listEvents(query: { endingBefore?: string; startingAfter?: string; createdGte?: number; limit?: number }): Promise<EventPage>;
+  /** Newest first. `expandSource` returns the charge or refund itself, with its payment intent. */
+  listBalanceTransactions(query: { createdGte: number; createdLt: number; type?: string; expandSource?: boolean; startingAfter?: string; limit?: number }): Promise<{ data: BalanceTransaction[]; has_more: boolean }>;
 }
 
 export function stripeClient(key: string, base = 'https://api.stripe.com', fetchImpl: typeof fetch = fetch, timeoutMs = 20_000): StripeApi {
@@ -154,6 +171,13 @@ export function stripeClient(key: string, base = 'https://api.stripe.com', fetch
       if (startingAfter) q.set('starting_after', id(startingAfter));
       if (createdGte !== undefined) q.set('created[gte]', String(createdGte));
       return request('GET', `/v1/events?${q.toString()}`);
+    },
+    listBalanceTransactions: ({ createdGte, createdLt, type, expandSource, startingAfter, limit = 100 }) => {
+      const q = new URLSearchParams({ limit: String(limit), 'created[gte]': String(createdGte), 'created[lt]': String(createdLt) });
+      if (type) q.set('type', type);
+      if (expandSource) q.append('expand[]', 'data.source');
+      if (startingAfter) q.set('starting_after', id(startingAfter));
+      return request('GET', `/v1/balance_transactions?${q.toString()}`);
     },
   };
 }

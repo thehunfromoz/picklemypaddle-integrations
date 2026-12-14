@@ -38,6 +38,7 @@ export const ADMIN_MENU: readonly (readonly [string, string])[] = [
   ['/admin/clubs', 'Clubs'],
   ['/admin/codes', 'Discount codes'],
   ['/admin/documents', 'Documents'],
+  ['/admin/ledger', 'Ledger'],
   ['/admin/retention', 'Retention'],
   ['/admin/docs', 'Documentation'],
 ];
