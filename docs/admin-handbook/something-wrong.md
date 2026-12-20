@@ -23,7 +23,9 @@ If an email failed, tell the person yourself if it matters today.
 
 ## The site or the admin is down
 
-[To confirm: the production steps, with the run-sheets (SCRUM-44, not yet written).]
+Follow the disaster recovery plan (the infra repo, `runbooks/disaster-recovery.md`): its first
+fifteen minutes apply to anything, then pick the scenario. The run-sheets in the same folder hold
+the steps. **None of them has been drilled yet**, so expect to correct them as you go.
 
 ## Commands on staging
 
@@ -37,7 +39,9 @@ These work on the **staging** copy only, over `ssh pmp-staging`:
 | `ssh pmp-staging cli retention-run --dry-run` | List what is due for deletion |
 | `ssh pmp-staging cli backdate-order PMP-XXXXX 15d` | Age a **test** order, to see the rules work |
 
-Production has no such shortcut yet. [To confirm: the production equivalents.]
+Production has no `ssh pmp-staging` shortcut: you run the same things on the server itself. The
+infra repo's deployment guide (`runbooks/deployment-guide.md`) lists the production command for each
+one. `backdate-order` is never run on production.
 
 ## What this page leaves out
 

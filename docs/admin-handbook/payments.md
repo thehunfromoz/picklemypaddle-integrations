@@ -82,7 +82,7 @@ change on the server).
 | Club invoice, A$54 a paddle | No GST | GST is **added** on top, on its own line; "Tax invoice" |
 
 The **issue date** decides, so nothing already issued changes.
-[To confirm with the accountant: the issue-date rule, before registering.]
+The accountant confirmed the issue-date rule (reported 20 Dec 2026).
 
 ## What this section leaves out
 
@@ -90,4 +90,4 @@ The **issue date** decides, so nothing already issued changes.
 | --- | --- |
 | Stripe's own dashboard screens (refunds, payouts, disputes) | Stripe's product; [To confirm: how you want a disputed card charge handled] |
 | Issuing a document by hand | Not possible: documents come from payments, invoices and write-offs |
-| The wording of adjustment notes | [To confirm with the accountant, before the first real one] |
+| The wording of adjustment notes | Confirmed by the accountant (reported 20 Dec 2026) |
