@@ -105,8 +105,24 @@ describe('the club guide matches how the service works (SCRUM-120)', () => {
     expect(onePageLines.match(/^\| \d\. /gm)).toHaveLength(7);
   });
 
+  it('says 10 business days is usual, not a promise, and that clubs are told before payment', () => {
+    for (const page of [guide, onePage]) {
+      expect(page).toMatch(/We usually \*\*re-grit and invoice a batch within\s+10 business days\*\*/);
+      expect(page).toMatch(/before taking payment where possible/);
+      expect(page).toMatch(/can\s+take longer at times/);
+    }
+    expect(guide).not.toMatch(/We aim to \*\*re-grit/);
+  });
+
+  it('clubs write to the club address, never the general one', () => {
+    for (const page of [guide, onePage]) {
+      expect(page).toContain('attila@picklemypaddle.com');
+      expect(page).not.toContain('sales@picklemypaddle.com');
+    }
+  });
+
   it('what is not decided is still marked, not guessed', () => {
-    for (const open of ['GST wording', 'how paddles are tagged', 'overdue', 'agreement version in force', 'club contact address']) {
+    for (const open of ['GST wording', 'how paddles are tagged', 'overdue', 'agreement version in force']) {
       for (const page of [guide, onePage]) expect(page, open).toMatch(new RegExp(`\\[To confirm:[^\\]]*${open}`));
     }
   });

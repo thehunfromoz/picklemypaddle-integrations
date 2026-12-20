@@ -3,7 +3,7 @@
 Print this for your committee. The full guide is [here](club-guide.md).
 
 **The numbers:** members pay the club **A$60 a paddle**; your club pays us **A$54 a paddle**, so **your club
-keeps A$6 a paddle**. We aim to **re-grit and invoice a batch within 10 business days** of collecting or receiving it, and return it once the invoice is paid.
+keeps A$6 a paddle**. We usually **re-grit and invoice a batch within 10 business days** of collecting or receiving it, and return it once the invoice is paid. It can take longer at times; if it does, we let you know before taking payment where possible.
 
 | Step | You do | We do |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ your invoice unless you put a prepaid return label in the box.
 pickup received, confirmed, declined or cancelled, a box announced or closed, your batch received,
 your invoice, any adjustment to it, and your batch returned or on its way back.
 
-**Questions:** reply to any email from us. [To confirm: the club contact address]
+**Questions:** reply to any email from us, or write to attila@picklemypaddle.com
 
 *Open items: [To confirm: GST wording], [To confirm: how paddles are tagged],
 [To confirm: what happens when an invoice is overdue], [To confirm: the agreement version in force].*

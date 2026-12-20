@@ -14,9 +14,11 @@ members → we pick up the batch (or you post a box) → we re-grit → we invoi
 paddles come back.
 
 **The numbers.** Members pay the club **A$60 a paddle**. Your club pays us **A$54 a paddle**, so
-**your club keeps A$6 on every paddle** that is re-gritted. We aim to **re-grit and invoice a batch within
-10 business days** of collecting or receiving it, and we return it once the invoice is paid. GST is added to the invoice only once we are
-registered for it, and then as its own line. **[To confirm: GST wording]**
+**your club keeps A$6 on every paddle** that is re-gritted. We usually **re-grit and invoice a batch within
+10 business days** of collecting or receiving it, and we return it once the invoice is paid. It can
+take longer at times, for reasons outside our control. If it does, we will let you know of any change
+before taking payment where possible. GST is added to the invoice only once we are registered for
+it, and then as its own line. **[To confirm: GST wording]**
 
 ## 1. Talk to us
 
@@ -99,7 +101,8 @@ How your batch travels was settled in step 1. Your club page says which applies.
    You can put a **prepaid return label** in the box: it is used for the way back.
 
 When we have your batch we email you **a batch number, the paddle count, and the date to expect them
-back**. That date is set when we receive the batch. If a batch is going to be late, we tell you.
+back**. That date is our usual 10 business days from receiving the batch. If a batch is going to take
+longer, we tell you before taking payment where possible.
 
 ## 6. Re-grit, invoice, pay
 
@@ -162,4 +165,4 @@ We send nothing else: no marketing, and no email when you pay by PayID or cash.
 - **A box is lost in the post:** **[To confirm: who bears the loss; it is agreed with each club, per
   the agreement.]**
 
-Questions at any step: reply to any email from us. **[To confirm: the club contact address]**
+Questions at any step: reply to any email from us, or write to **attila@picklemypaddle.com**.
