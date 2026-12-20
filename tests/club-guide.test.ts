@@ -23,30 +23,59 @@ const onePage = flat(readFileSync('docs/customer-guide/club-one-page.md', 'utf8'
 const onePageLines = readFileSync('docs/customer-guide/club-one-page.md', 'utf8');
 const index = readFileSync('docs/customer-guide/index.md', 'utf8');
 
-/** The phrase in the guide's email table that names each email a club gets. */
-const CLUB_EMAILS: Record<string, string> = {
-  club_lead_ack: 'Thanks for getting in touch about your club',
-  club_agreement: 'please reply "I agree"',
-  club_link: 'Welcome to PickleMyPaddle: your club page',
-  club_pickup: 'Pickup request … received',
-  club_posted: 'Box … announced',
-  club_invoice: 'Invoice … for …',
-  club_adjustment: 'invoice … reduced by …',
-  club_returned: 'is on its way back',
+/**
+ * Each email a club gets: [the subject as the template writes it, the same subject as the guide writes it].
+ * The first must be in templates.ts and the second in the guide, so a changed subject fails here.
+ */
+const CLUB_EMAILS: Record<string, [string, string][]> = {
+  club_lead_ack: [['Thanks for getting in touch about your club', 'Thanks for getting in touch about your club']],
+  club_agreement: [['please reply “I agree”', 'please reply “I agree”']],
+  club_link: [
+    ['Welcome to PickleMyPaddle: your club page for', 'Welcome to PickleMyPaddle: your club page for'],
+    ['Your club page for', 'Your club page for'],
+  ],
+  club_pickup: [
+    ['Pickup request ${p.reference} received', 'Pickup request … received'],
+    ['Pickup ${p.reference} confirmed for', 'Pickup … confirmed for'],
+    ['Pickup ${p.reference}: we can’t make those days', 'Pickup …: we can’t make those days'],
+    ['Pickup ${p.reference} cancelled', 'Pickup … cancelled'],
+  ],
+  club_posted: [
+    ['Box ${b.reference} announced', 'Box … announced'],
+    ['about the box you posted', 'about the box you posted'],
+  ],
+  club_invoice: [['Invoice ${inv.number} for ${club.name}', 'Invoice … for …']],
+  club_adjustment: [['invoice ${adj.invoiceNumber} reduced by', 'invoice … reduced by']],
+  club_returned: [
+    ['is on its way back to', 'is on its way back'],
+    ['has been returned to', 'has been returned'],
+  ],
 };
-/** Emails that go to the owner, never to a club. */
-const OWNER_ONLY = ['alert_club_lead', 'alert_club_pickup', 'alert_club_posted'];
+/** Subjects of emails that go to the owner, never to a club: the guide must not mention them. */
+const OWNER_ONLY_SUBJECTS = ['Club enquiry:', 'Box on its way', 'Pickup request ${p.reference}`'];
+const OWNER_ONLY_KINDS = ['alert_club_lead', 'alert_club_pickup', 'alert_club_posted'];
+const templatesSource = readFileSync('src/email/templates.ts', 'utf8');
 
 const money = (cents: number) => `A$${cents / 100}`;
 
 describe('the club guide matches how the service works (SCRUM-120)', () => {
-  it('every email a club receives is named in the guide, and a new one fails here', () => {
+  it('every email a club receives is named in the guide, with its real subject, and a new one fails here', () => {
     const clubKinds = TEMPLATES.filter((t) => t.startsWith('club_'));
     expect(clubKinds.sort()).toEqual(Object.keys(CLUB_EMAILS).sort());
-    for (const [kind, phrase] of Object.entries(CLUB_EMAILS)) expect(guide, kind).toContain(phrase);
-    for (const kind of OWNER_ONLY) expect(TEMPLATES, kind).toContain(kind);
-    expect(guide).not.toContain('Club enquiry:');
-    expect(guide).not.toContain('Box on its way');
+    for (const [kind, pairs] of Object.entries(CLUB_EMAILS)) {
+      for (const [source, written] of pairs) {
+        expect(templatesSource, `${kind}: the template no longer says "${source}"`).toContain(source);
+        expect(guide, `${kind}: the guide does not say "${written}"`).toContain(written);
+      }
+    }
+  });
+
+  it('emails that go to the owner are not described to clubs', () => {
+    for (const kind of OWNER_ONLY_KINDS) expect(TEMPLATES, kind).toContain(kind);
+    for (const subject of OWNER_ONLY_SUBJECTS.slice(0, 2)) {
+      expect(templatesSource, subject).toContain(subject);
+      expect(guide, subject).not.toContain(subject);
+    }
   });
 
   it('the price, the club’s share, the turnaround and the postage rules are the ones in force', () => {
@@ -54,10 +83,10 @@ describe('the club guide matches how the service works (SCRUM-120)', () => {
     const share = list.pricePerPaddleCents - list.clubRemitPerPaddleCents;
     for (const page of [guide, onePage]) {
       expect(page).toContain(`${money(list.pricePerPaddleCents)} a paddle`);
-      expect(page).toContain(money(list.clubRemitPerPaddleCents));
+      expect(page).toContain(`pays us **${money(list.clubRemitPerPaddleCents)} a paddle**`);
       expect(page).toContain(`${money(share)} a paddle`);
-      expect(page).toContain(`${TURNAROUND_BUSINESS_DAYS} business days`);
-      expect(page).toContain(`${POSTAGE_ALLOWANCE_MIN} paddles or more`);
+      expect(page).toMatch(new RegExp(`re-grit and invoice a batch within\\s+${TURNAROUND_BUSINESS_DAYS} business days`));
+      expect(page).toMatch(new RegExp(`${POSTAGE_ALLOWANCE_MIN} paddles or more,? we take the standard Australia Post cost`));
       expect(page).toContain(`at least ${FREE_RETURN_MIN_REGRITTED} paddles`);
     }
   });
@@ -77,7 +106,7 @@ describe('the club guide matches how the service works (SCRUM-120)', () => {
   });
 
   it('what is not decided is still marked, not guessed', () => {
-    for (const open of ['GST wording', 'how paddles are tagged', 'overdue', 'agreement version in force']) {
+    for (const open of ['GST wording', 'how paddles are tagged', 'overdue', 'agreement version in force', 'club contact address']) {
       for (const page of [guide, onePage]) expect(page, open).toMatch(new RegExp(`\\[To confirm:[^\\]]*${open}`));
     }
   });

@@ -14,8 +14,8 @@ members → we pick up the batch (or you post a box) → we re-grit → we invoi
 paddles come back.
 
 **The numbers.** Members pay the club **A$60 a paddle**. Your club pays us **A$54 a paddle**, so
-**your club keeps A$6 on every paddle** that is re-gritted. We aim to have a batch back in the post
-or returned **10 business days** after we receive it. GST is added to the invoice only once we are
+**your club keeps A$6 on every paddle** that is re-gritted. We aim to **re-grit and invoice a batch within
+10 business days** of collecting or receiving it, and we return it once the invoice is paid. GST is added to the invoice only once we are
 registered for it, and then as its own line. **[To confirm: GST wording]**
 
 ## 1. Talk to us
@@ -52,9 +52,10 @@ tell us **you have posted a box**, and is where you pay by card.
 
 - **There is no password.** Anyone who has the link can do those things, so send it only to the
   people running the club's batches, and keep it out of group chats.
-- **Lost it?** On your club page, use **Email me my club link** and enter your billing or contact
-  email. We always show the same answer, whether or not the address is ours, so it never reveals who
-  our clubs are. If the address matches an active club, the link arrives by email.
+- **Lost it?** Go to the Clubs area of the site without your link (the page at `/club`) and use
+  **Email me my club link**, entering your billing or contact email. We always show the same answer,
+  whether or not the address is ours, so it never reveals who our clubs are. If the address matches
+  an active club, the link is emailed to that club's contacts.
 - **A new committee, or the link was forwarded?** Ask us to replace it. That switches off every
   earlier link at once and sends a new one. We also replace it at least once a year.
 
@@ -81,7 +82,7 @@ How your batch travels was settled in step 1. Your club page says which applies.
    suit you, and add anything we should know. Send it.
 2. You get *Pickup request … received*. We reply by email with one of:
    - **Confirmed** (*Pickup … confirmed for …*): the date and time window. Have the batch ready.
-   - **Can't make those days** (*Pickup …: we can't make those days*): we give the reason and you can
+   - **Can't make those days** (*Pickup …: we can’t make those days*): we give the reason and you can
      ask again.
    - **Cancelled** (*Pickup … cancelled*): if either side has to call a confirmed visit off.
 3. At the pickup we count the paddles with you and leave a receipt.
@@ -91,13 +92,14 @@ How your batch travels was settled in step 1. Your club page says which applies.
 1. We send you a box. Pack the paddles, post the box, and keep the tracking number.
 2. On your club page, under **Posted us a box?**, enter how many paddles, the day you posted it and
    the tracking number if you have one, then **I've posted a box**.
-3. When it arrives we email you (see "Every email you will get"). If we can't match it to what you
-   told us, we say so and ask you to reply.
-4. **On boxes of 6 paddles or more, we take the standard cost of posting to us off your invoice.**
+3. When it arrives we email you (see "Every email you will get"). If a box isn't coming or wasn't
+   agreed, we email you why: reply if that is a mistake.
+4. **On boxes of 6 paddles or more, we take the standard Australia Post cost of posting to us off
+   your invoice** (if your postage cost more, the difference is yours).
    You can put a **prepaid return label** in the box: it is used for the way back.
 
 When we have your batch we email you **a batch number, the paddle count, and the date to expect them
-back**. That date is set when we receive the batch and does not move.
+back**. That date is set when we receive the batch. If a batch is going to be late, we tell you.
 
 ## 6. Re-grit, invoice, pay
 
@@ -116,7 +118,7 @@ every batch.]**
 **Paying.** You pay **before the batch goes back**. Choose one:
 
 - **Card:** open the invoice from your club page and pay there. We see it straight away.
-- **PayID:** pay to the PayID on the invoice. **[To confirm: the reference to use.]** We record it
+- **PayID:** pay to the PayID on the invoice, with the invoice number as the reference. We record it
   when it arrives. There is no email when we do, but your invoice page shows it as paid.
 - **Cash:** arrange it with us, and we record it. **[To confirm: where and when cash is handed
   over.]**
@@ -139,13 +141,13 @@ and paid us A$54.
 | When | Subject starts | What it says |
 | --- | --- | --- |
 | You enquire | *Thanks for getting in touch about your club* | We got it and will reply within 1 business day. |
-| After the meeting | *Club agreement … for …: please reply "I agree"* | The agreement in full, a page to print, and what to reply. |
+| After the meeting | *Club agreement … for …: please reply “I agree”* | The agreement in full, a page to print, and what to reply. |
 | We record your reply, or you ask for it again | *Welcome to PickleMyPaddle: your club page for …*, or *Your club page for …* | Your private link. |
 | You ask for a pickup | *Pickup request … received* | We have your request and will confirm. |
-| We answer a pickup | *Pickup … confirmed for …*, *Pickup …: we can't make those days*, or *Pickup … cancelled* | The date and window, or why not. |
+| We answer a pickup | *Pickup … confirmed for …*, *Pickup …: we can’t make those days*, or *Pickup … cancelled* | The date and window, or why not. |
 | You say you've posted a box | *Box … announced* | We know it is coming. |
 | We decide about a box | *Batch …: about the box you posted* | We closed it on our side, and why. Reply if it is a mistake. |
-| We have your batch | *Batch …: we've received* or *we've picked up your paddles* | Batch number, count, and the date to expect them back. |
+| We have your batch | *Batch …: we’ve received* or *we’ve picked up your paddles* | Batch number, count, and the date to expect them back. |
 | We invoice | *Invoice … for …* | What to pay, and how. |
 | An invoice is reduced | *… for …: invoice … reduced by …* | An adjustment note: the new amount owing. |
 | Your batch is on its way | *Your batch … is on its way back*, or *has been returned* | The tracking number, or the return date. |
@@ -160,4 +162,4 @@ We send nothing else: no marketing, and no email when you pay by PayID or cash.
 - **A box is lost in the post:** **[To confirm: who bears the loss; it is agreed with each club, per
   the agreement.]**
 
-Questions at any step: **sales@picklemypaddle.com**.
+Questions at any step: reply to any email from us. **[To confirm: the club contact address]**

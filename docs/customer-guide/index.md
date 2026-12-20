@@ -4,7 +4,7 @@
 
 Plain instructions for people who send us paddles to re-grit.
 
-> **Status: pilot.** One page is written, to agree the style (SCRUM-119 and SCRUM-121, in the
+> **Status: pilot.** Three pages are written, to agree the style (SCRUM-119 and SCRUM-121, in the
 > documentation epic SCRUM-118). Anything marked **[To confirm: …]** is not settled yet.
 >
 > **Who sees this:** customers on the website, and the admin (as part of its Documentation menu).
