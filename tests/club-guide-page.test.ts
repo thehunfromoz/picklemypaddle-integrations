@@ -148,6 +148,10 @@ describe('AC5: unsafe or missing guide HTML is not served', () => {
     ['an event handler', '<h1>g</h1><p onclick="x()">hi</p>'],
     ['an inline style', '<h1>g</h1><p style="color:red">hi</p>'],
     ['a javascript link', '<h1>g</h1><a href="javascript:alert(1)">x</a>'],
+    ['an svg', '<h1>g</h1><svg><circle/></svg>'],
+    ['a form', '<h1>g</h1><FORM action="/x"><input name="a"></FORM>'],
+    ['an encoded javascript link', '<h1>g</h1><a href="&#106;avascript:alert(1)">x</a>'],
+    ['a data link', '<h1>g</h1><a href="data:text/html,x">x</a>'],
     ['a link into the admin', `<h1>g</h1><a href="${DOCS_BASE}/admin-handbook/clubs">handbook</a>`],
   ])('refuses a guide with %s', async (_label, html) => {
     const { token } = await setup(fakeDocs({ 'customer-guide/club-guide': html }));
