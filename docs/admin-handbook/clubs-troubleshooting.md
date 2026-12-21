@@ -53,4 +53,4 @@ gets free return postage, and its batch page says so.
 
 | Left out | Why |
 | --- | --- |
-| Liability for a box lost in the post | [To confirm: agreed with each club, per the agreement] |
+| Liability for a box lost in the post | Whoever sent it last is responsible (decided 21 Dec 2026). [To confirm: agreement 0.6 clause 6.6 says our insurance covers the post in both directions: align it before the agreement is approved] |
