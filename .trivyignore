@@ -1,0 +1,16 @@
+# Trivy findings deliberately accepted for a limited time. Each line expires on its exp: date,
+# after which the image check fails again until it is fixed or re-reviewed.
+#
+# Added 21 Dec 2026, approved by Attila Madarasz in chat (SCRUM-133, the pre-launch snag list).
+# The image check began failing on 20 Dec with busybox 1.38.0-r9 in the Alpine layer (arm64 scan);
+# the fixed package, 1.38.0-r12, had not reached the build's package mirror after two re-runs, though
+# the Dockerfile already runs apk upgrade. Nothing in the repo changed.
+#
+# CVE-2026-124747: busybox, heap buffer overflow in wget's FTP resume. Reported against busybox,
+# busybox-binsh and ssl_client (3 findings). The service uses wget only for its own local HTTP
+# health check and never fetches FTP. [To confirm: nothing else in the image calls wget with an FTP
+# address.]
+#
+# Remove this line as soon as a build passes without it. Expiry 31 Jan 2027 so it can't be forgotten;
+# it is on the launch snag list (SCRUM-133) and must be gone or re-reviewed before the first release.
+CVE-2026-124747 exp:2027-01-31
