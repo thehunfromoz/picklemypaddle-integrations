@@ -126,8 +126,9 @@ every batch.]**
 - **Cash:** arrange it with us, and we record it. **[To confirm: where and when cash is handed
   over.]**
 
-**If an invoice is not paid.** **[To confirm: what happens to a batch, and to later pickups, when an
-invoice is overdue. Not yet decided.]**
+**If you can't pay on time.** We return a batch only once its invoice is paid, and we may pause new
+pickups while an invoice is unpaid. We look at each case as it comes, so tell us early if there is a
+problem and we will work out what to do.
 
 ## 7. Your paddles come back
 
@@ -162,7 +163,9 @@ We send nothing else: no marketing, and no email when you pay by PayID or cash.
 - **A paddle can't be re-gritted:** it comes back unchanged and is not charged.
 - **You posted a box and heard nothing:** reply to your last email with the tracking number.
 - **You think the invoice is wrong:** reply to it. A correction is an adjustment note, never an edit.
-- **A box is lost in the post:** **[To confirm: who bears the loss; it is agreed with each club, per
-  the agreement.]**
+- **A box is lost in the post:** whoever sent it last is responsible for it. If you posted it and it
+  never reaches us, that is for you to sort out with the post; if we posted your batch back and it
+  never reaches you, that is for us. **[To confirm: the agreement's wording on paddles lost in the post,
+  which must say the same.]**
 
 Questions at any step: reply to any email from us, or write to **attila@picklemypaddle.com**.

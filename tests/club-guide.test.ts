@@ -114,6 +114,13 @@ describe('the club guide matches how the service works (SCRUM-120)', () => {
     expect(guide).not.toMatch(/We aim to \*\*re-grit/);
   });
 
+  it('a lost box is the last sender’s, and an overdue invoice is handled case by case', () => {
+    expect(guide).toMatch(/whoever sent it last is responsible for it/);
+    expect(guide).toMatch(/We return a batch only once its invoice is paid/);
+    expect(guide).toMatch(/We look at each case as it comes/);
+    expect(guide).not.toMatch(/\[To confirm: what happens/);
+  });
+
   it('clubs write to the club address, never the general one', () => {
     for (const page of [guide, onePage]) {
       expect(page).toContain('attila@picklemypaddle.com');
@@ -122,7 +129,7 @@ describe('the club guide matches how the service works (SCRUM-120)', () => {
   });
 
   it('what is not decided is still marked, not guessed', () => {
-    for (const open of ['GST wording', 'how paddles are tagged', 'overdue', 'agreement version in force']) {
+    for (const open of ['GST wording', 'how paddles are tagged', 'wording on paddles lost in the post', 'agreement version in force']) {
       for (const page of [guide, onePage]) expect(page, open).toMatch(new RegExp(`\\[To confirm:[^\\]]*${open}`));
     }
   });

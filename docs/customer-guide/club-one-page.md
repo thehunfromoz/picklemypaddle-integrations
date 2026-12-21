@@ -29,4 +29,4 @@ your invoice, any adjustment to it, and your batch returned or on its way back.
 **Questions:** reply to any email from us, or write to attila@picklemypaddle.com
 
 *Open items: [To confirm: GST wording], [To confirm: how paddles are tagged],
-[To confirm: what happens when an invoice is overdue], [To confirm: the agreement version in force].*
+[To confirm: the agreement's wording on paddles lost in the post], [To confirm: the agreement version in force].*
