@@ -656,6 +656,16 @@ members' details, so only the club's name and billing details are held here.
   sends a new one. A link email's token is made under a share lock on the club, so a send in progress
   during a Replace is either called off or revoked by it. A club that isn't Active gets `{ active: false }`
   ("this link is no longer active"), and the link works again if it is reactivated.
+- **The club guide on the page (SCRUM-136, decided 21 Dec 2026):** the site's page also posts the token to
+  `POST /api/clubs/guide` and shows the club guide and its one-page version, built from the Markdown in
+  `docs/customer-guide/` (`club-guide.md`, `club-one-page.md`); the admin handbook is never served this way. Only
+  those two pages can be served: they are fixed in `src/clubs/guide.ts`, and the request names no page. A wrong or
+  replaced link gets the same 404 as `/page`; a club that isn't Active gets `{ active: false }`. If a page's HTML
+  holds an image, script, handler, inline style or any `/admin` address, the guide is not served at all (404
+  `no_guide`), so a mistake in the Markdown fails closed. The links between the two pages are sent as
+  `#guide-<slug>`; the site keeps them on the page, because changing the address would lose the token.
+  The route shares the club page's rate limit (`club-invoice-ip`, 120 an hour per address), and a visit now makes
+  two requests (the page and the guide).
 - The club's own token also opens its invoices (`/api/clubs/invoice`, `/pay`), so the page links to
   `/club/invoice?n=…#<club token>`; the invoice email's own link works as before.
 - The link email (`club_link`) goes to the billing contact and the enquiry's contact (once if the same).

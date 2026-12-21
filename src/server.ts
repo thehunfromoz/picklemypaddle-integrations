@@ -106,7 +106,9 @@ const payments: PaymentDeps | null = config.STRIPE_SECRET_KEY
   : null;
 log('payments_ready', { stripe: payments ? (payments.stripe.livemode ? 'live' : 'test') : 'not configured' });
 
+const docs = loadDocs(fileURLToPath(new URL('./guides/', import.meta.url)));
 const app = createApp(config, {
+  docs,
   db,
   photos,
   keys: await loadAbuseKeys(db),
@@ -161,7 +163,7 @@ const admin = createAdminApp({
   stripe: payments?.stripe ?? null,
   expenseCategories: config.LEDGER_EXPENSE_CATEGORIES,
   // SCRUM-121: the Documentation guides `pnpm build` rendered next to this file (null when run from source).
-  docs: loadDocs(fileURLToPath(new URL('./guides/', import.meta.url))),
+  docs,
 });
 const adminServer = serve({ fetch: admin.fetch, port: config.ADMIN_PORT }, (info) => {
   log('admin_listening', { port: info.port, logins: config.ADMIN_LOGINS?.length ?? 0 });
