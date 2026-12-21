@@ -13,6 +13,7 @@ import { TEST_STRIPE_KEY, type FakeStripe } from './fake-stripe.js';
 import type { PaymentDeps } from '../../src/payments/payments.js';
 import { stripeClient } from '../../src/payments/stripe.js';
 import { jpeg } from './images.js';
+import type { DocsSource } from '../../src/docs/source.js';
 
 export const SITE = 'http://localhost:4321';
 
@@ -31,7 +32,7 @@ export interface TestApp {
 }
 
 export async function makeApp(
-  opts: { env?: Record<string, string>; photos?: (dir: string) => PhotoStore; mailer?: LinksMailer; db?: Db; stripe?: FakeStripe } = {},
+  opts: { env?: Record<string, string>; photos?: (dir: string) => PhotoStore; mailer?: LinksMailer; db?: Db; stripe?: FakeStripe; docs?: DocsSource | null } = {},
 ): Promise<TestApp> {
   const db = opts.db ?? (await testDb());
   const photoDir = await mkdtemp(path.join(tmpdir(), 'pmp-photos-'));
@@ -53,6 +54,7 @@ export async function makeApp(
     ? { db, stripe: stripeClient(TEST_STRIPE_KEY, 'https://api.stripe.test', opts.stripe.fetch), isProduction: config.APP_ENV === 'production', now: () => clock.now }
     : null;
   const app = createApp(config, {
+    docs: opts.docs ?? null,
     payments,
     db,
     photos,

@@ -14,9 +14,12 @@ import type { PaymentDeps } from './payments/payments.js';
 import { postageGuide, postageTableOn } from './pricing/postage.js';
 import { priceNote, termsOn } from './pricing/terms.js';
 import type { LinksMailer } from './orders/status.js';
+import type { DocsSource } from './docs/source.js';
 
 export interface AppDeps {
   db: Db;
+  /** SCRUM-136: the rendered documentation (src/docs), for the club guide on the club page. */
+  docs?: DocsSource | null;
   photos: PhotoStore;
   keys: AbuseKeys;
   trusted: TrustedProxies;
@@ -119,7 +122,7 @@ export function createApp(config: Config, deps: AppDeps) {
   );
 
   // SCRUM-85: club invoices' private pages.
-  app.route('/api/clubs', clubRoutes({ db: deps.db, keys: deps.keys, trusted: deps.trusted, isProduction: config.APP_ENV === 'production', now: deps.now, peer: deps.peer, payments: deps.payments ?? null, siteOrigins: config.PUBLIC_SITE_ORIGIN,
+  app.route('/api/clubs', clubRoutes({ db: deps.db, keys: deps.keys, trusted: deps.trusted, isProduction: config.APP_ENV === 'production', now: deps.now, peer: deps.peer, payments: deps.payments ?? null, docs: deps.docs ?? null, siteOrigins: config.PUBLIC_SITE_ORIGIN,
     linkRequests: { perIpHour: config.LINKS_LIMIT_PER_IP_HOUR, perEmailDay: config.LINKS_LIMIT_PER_EMAIL_DAY },
     lead: { isProduction: config.APP_ENV === 'production', emailAllowList: config.EMAIL_ALLOWLIST ?? [], perIpHour: config.ORDER_LIMIT_PER_IP_HOUR, perEmailDay: config.ORDER_LIMIT_PER_EMAIL_DAY, minFillSeconds: config.ORDER_MIN_FILL_SECONDS } }));
 

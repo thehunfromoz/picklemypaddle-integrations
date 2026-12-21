@@ -7,6 +7,9 @@
  *   POST /api/clubs/paid    { sessionId }      → { paid, number } once back from Checkout
  *   POST /api/clubs/page    { token }          → the club's private page (SCRUM-95): its batches and invoices,
  *                                                { active: false } for a club no longer Active, or 404
+ *   POST /api/clubs/guide   { token }          → { active: true, pages: [{ slug, title, html }] }: the club guide for its
+ *                                                private page (SCRUM-136), { active: false } for a club no longer
+ *                                                Active, or 404. Only the two club guide pages, never other docs.
  *   POST /api/clubs/link    { email }          → 202, always the same answer: "Email me my club link" (SCRUM-95)
  *   POST /api/clubs/pickup  { token, paddles, days, windows, note } → 201 { reference } and Attila's alert,
  *                                                400 { errors }, 409 { error, message } when the club can't ask now,
@@ -34,6 +37,8 @@ import { clubForLinkToken, clubPageForToken, recordLinkRequest, requestClubLink,
 import { pickupsSection, requestPickup, validatePickup } from './pickups.js';
 import { announcePostedBox, postingSection, validatePosted } from './posted.js';
 import { ClubError } from './clubs.js';
+import { clubGuidePages } from './guide.js';
+import type { DocsSource } from '../docs/source.js';
 import { sydneyDate } from '../orders/dates.js';
 import { log, logError } from '../log.js';
 
@@ -54,6 +59,8 @@ export interface ClubRouteDeps {
   lead?: { isProduction: boolean; emailAllowList: readonly string[]; perIpHour: number; perEmailDay: number; minFillSeconds: number };
   /** SCRUM-95: "Email me my club link" limits, as the order page's "Email me my links". */
   linkRequests?: { perIpHour: number; perEmailDay: number };
+  /** SCRUM-136: the rendered documentation, for the club guide on the club page. Null or unset: the guide isn't offered. */
+  docs?: DocsSource | null;
   /** Whether this is production (a test page banner otherwise). Defaults to production: the safe side. */
   isProduction?: boolean;
   now?: () => Date;
@@ -142,6 +149,20 @@ export function clubRoutes(deps: ClubRouteDeps) {
     // SCRUM-96: the pickups part (the token is checked again: still the same club).
     const club = await clubForLinkToken(deps.db, body?.token);
     return c.json({ ...view, pickups: club ? await pickupsSection(deps.db, club.id, at) : null, posting: club ? await postingSection(deps.db, club.id, at) : null });
+  });
+
+  // SCRUM-136: the club guide, for a club with a valid, active link. A wrong or replaced link gets the page's answer.
+  app.post('/guide', small, async (c) => {
+    const at = now();
+    const over = await limited(c, at);
+    if (over) return over;
+    const body = (await c.req.json().catch(() => null)) as { token?: unknown } | null;
+    const club = await clubForLinkToken(deps.db, body?.token);
+    if (!club) return c.json(INVALID_CLUB_LINK, 404);
+    if (club.status !== 'active') return c.json({ active: false });
+    const pages = clubGuidePages(deps.docs);
+    if (!pages) return c.json({ error: 'no_guide' }, 404);
+    return c.json({ active: true, pages });
   });
 
   // SCRUM-96: the club asks for a pickup. Only an Active club with an accepted agreement, set to local
