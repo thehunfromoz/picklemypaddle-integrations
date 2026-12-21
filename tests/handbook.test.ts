@@ -137,4 +137,19 @@ describe('the admin handbook covers the admin (SCRUM-121)', () => {
       expect(readFileSync(file, 'utf8')).not.toMatch(/payment link sent/i);
     }
   });
+
+  it('the production questions are answered, and the ledger points are settled (SCRUM-44)', () => {
+    const page = (f: string) => readFileSync(`docs/admin-handbook/${f}`, 'utf8');
+    // Production equivalents, who changes settings, how to add a login: each points at the infra playbook.
+    expect(page('something-wrong.md')).toContain('runbooks/disaster-recovery.md');
+    expect(page('something-wrong.md')).toContain('runbooks/deployment-guide.md');
+    expect(page('settings.md')).toContain('runbooks/run-sheets.md');
+    expect(page('signing-in.md')).toContain('runbooks/run-sheets.md');
+    // The accountant's confirmation (reported 20 Dec 2026) is recorded; no open question is left on these points.
+    for (const f of ['signing-in.md', 'settings.md', 'something-wrong.md', 'ledger.md', 'payments.md']) {
+      expect(page(f).match(/\[To confirm[^\]]*\]/g) ?? [], f).toEqual(f === 'payments.md' ? ['[To confirm: how you want a disputed card charge handled]'] : []);
+    }
+    expect(page('ledger.md')).toContain('accountant confirmed');
+    expect(page('payments.md')).toContain('accountant confirmed the issue-date rule');
+  });
 });

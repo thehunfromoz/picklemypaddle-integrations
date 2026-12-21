@@ -44,7 +44,9 @@ code's note.
 | `BUSINESS_PAYID` | "How to pay" on club invoices; needed before a real club invoice |
 | `GST_REGISTERED_FROM` | [The GST switch](payments.md#the-gst-switch-over-date) |
 
-These live on the server. [To confirm: who changes them in production, and how, once it is set up.]
+These live on the server. In production only you change them, on the server itself; the admin never
+edits them and Claude can't reach them. The steps are in run-sheet 4 (the infra repo,
+`runbooks/run-sheets.md`).
 
 ## What this section leaves out
 

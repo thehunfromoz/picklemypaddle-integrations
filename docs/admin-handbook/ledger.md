@@ -57,7 +57,8 @@ A yellow line saying some card payments have **no Stripe fee yet** clears by its
 
 Keep the tax invoices and receipts themselves: the files only say where they are.
 
-[To confirm: how your accountant wants card sales, Stripe fees and categories treated.]
+Your accountant confirmed this treatment of card sales, Stripe fees and categories (reported 20 Dec
+2026). If it changes once you are live, update this page and the ledger together.
 
 ## What this section leaves out
 

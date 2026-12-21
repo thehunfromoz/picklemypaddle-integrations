@@ -7,8 +7,8 @@ network: there is no password to type, because Tailscale says who you are.
 
 1. Install Tailscale and sign in with your own account.
 2. Turn Tailscale on.
-3. Open the admin's address from your bookmarks or your password manager. [To confirm: where you
-   keep the address; it is deliberately not written here.]
+3. Open the admin's address from your bookmarks or your password manager. It is deliberately not
+   written here: it needs your Tailscale login, but it isn't advertised.
 4. On a phone, use **Share → Add to Home Screen**.
 
 The bottom of the **☰ Menu** shows who you are signed in as.
@@ -20,8 +20,9 @@ admin's list.
 
 1. Invite them in the Tailscale admin console, or remove their device or user there.
 2. Change the list, `ADMIN_LOGINS`, on the server. On staging:
-   `sudo ./staging/install.sh --set-admin-logins` (run on the server itself).
-   [To confirm: the production step, once production is set up.]
+   `sudo ./staging/install.sh --set-admin-logins` (run on the server itself). On production, only
+   you can do it, on the server: edit the `ADMIN_LOGINS` line in the service's settings file and
+   restart the service. The steps are in run-sheet 4 (the infra repo, `runbooks/run-sheets.md`).
 
 Removing someone from either place locks them out. Do both.
 
