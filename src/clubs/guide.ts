@@ -19,7 +19,7 @@ export interface ClubGuidePage {
   html: string;
 }
 
-const UNSAFE = /<img|<script|<iframe|<object|<embed|<style|<svg|<form|<base|<meta|<link|<input|\son[a-z]+\s*=|javascript:|vbscript:|data:|style\s*=|&#/i;
+const UNSAFE = /<img|<script|<iframe|<object|<embed|<style|<svg|<form|<base|<meta|<link|<input|\son[a-z]+\s*=|javascript:|vbscript:|data:|style\s*=|href\s*=\s*["']?[^"'>]*&#/i;
 
 export function clubGuidePages(docs: DocsSource | null | undefined): ClubGuidePage[] | null {
   const guide = docs?.guide(CLUB_GUIDE_ID);
