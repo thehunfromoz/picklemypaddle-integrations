@@ -11,7 +11,12 @@
  *      otherwise it is not served at all. With no built docs it isn't offered.
  *  AC6 links between the two pages work inside the club page, and none points into the admin.
  */
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildDocs } from '../src/docs/build.js';
+import { loadDocs } from '../src/docs/source.js';
 import { createClub, setClubActive } from '../src/clubs/clubs.js';
 import { sendClubLink } from '../src/clubs/link.js';
 import { processOutbox } from '../src/email/outbox.js';
@@ -160,3 +165,39 @@ describe('AC5: unsafe or missing guide HTML is not served', () => {
     expect((await guide({ token: s.token })).status).toBe(404);
   });
 });
+
+describe('AC1 and AC5 on the real guide: what we wrote is what a club sees', () => {
+  it('serves the built club guide and one-page version, passing its own safety check, with no admin address', async () => {
+    const out = path.join(await mkdtemp(path.join(tmpdir(), 'pmp-guide-')), 'guides');
+    await buildDocs(path.resolve('docs'), out);
+    const real = loadDocs(out)!;
+    const { token } = await setup(real);
+    const r = await guide({ token });
+    expect(r.status).toBe(200);
+    const body = JSON.parse(r.text) as { pages: { slug: string; html: string }[] };
+    expect(body.pages.map((p) => p.slug)).toEqual(['club-guide', 'club-one-page']);
+    for (const p of body.pages) {
+      expect(p.html.length).toBeGreaterThan(500);
+      expect(p.html).toBe(real.page('customer-guide', p.slug)!.replaceAll(/href="\/admin\/docs\/customer-guide\/(club-guide|club-one-page)"/g, 'href="#guide-$1"'));
+    }
+    expect(r.text).not.toContain('/admin');
+    expect(body.pages[0]!.html).toContain('attila@picklemypaddle.com');
+  });
+});
+
+describe('SCRUM-136: the club link emails say the guide is on the page', () => {
+  it('the welcome, sent and replaced emails mention the club guide and the one-page version', async () => {
+    const { club } = await setup();
+    for (const replace of [false, true]) {
+      await sendClubLink(t.db, club.id, { replace, now: t.clock.now });
+      const sent: EmailMessage[] = [];
+      await processOutbox({ db: t.db, sender: { name: 'fake', send: async (m) => (sent.push(m), { id: 'e' }) }, settings: { isProduction: false, allowList: ALLOW, siteUrl: SITE, adminUrl: null }, now: () => t.clock.now });
+      expect(sent.length).toBeGreaterThan(0);
+      for (const m of sent) {
+        expect(m.text).toContain('club guide');
+        expect(m.text).toContain('one-page version');
+      }
+    }
+  });
+});
+

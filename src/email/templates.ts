@@ -626,7 +626,7 @@ function build(name: TemplateName, ctx: TemplateContext): { subject: string; blo
         blocks: [
           { p: `Hi ${need(ctx, 'firstName', name)},` },
           { p: intro[link.reason] },
-          { p: 'The page shows your batches, when to expect each one back, and your invoices, with a way to pay by card. No login is needed: the link is the key.' },
+          { p: 'The page shows your batches, when to expect each one back, and your invoices, with a way to pay by card. It also has our club guide, which explains each step and has a one-page version to print for your committee. No login is needed: the link is the key.' },
           { button: { label: 'Open your club page', url: link.url } },
           { small: 'The link is private to your club: anyone who has it can see your batches and invoices, so please keep it within your committee. Bookmark it; if it’s lost, you can ask for it again on our website’s club page.' },
           { p: 'Thanks for working with us,\nAttila, PickleMyPaddle' },
